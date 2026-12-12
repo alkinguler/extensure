@@ -1,0 +1,10 @@
+{
+  "/usr/bin/code --version": {
+    "exitCode": 0,
+    "stdout": "1.99.0\n0123abcd\nx64\n"
+  },
+  "/usr/bin/code --list-extensions --show-versions": {
+    "exitCode": 0,
+    "stdout": "oxc.oxc-vscode@0.9.0\n"
+  }
+}

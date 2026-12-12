@@ -1,0 +1,11 @@
+{
+  "editors": {
+    "vscode": {
+      "required": [
+        { "id": "oxc.oxc-vscode", "minVersion": "1.0.0" },
+        { "id": "esbenp.prettier-vscode" },
+        { "id": "dbaeumer.vscode-eslint", "only": ["cursor"] }
+      ]
+    }
+  }
+}
