@@ -22,6 +22,7 @@ const requiredReleaseLines = [
   "id-token: write",
   "contents: read",
   "bun-version: 1.4.5",
+  "node-version-file: .nvmrc",
   "registry-url: https://registry.npmjs.org",
   BUN_INSTALL,
   BUN_BUILD,

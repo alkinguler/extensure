@@ -23,7 +23,7 @@ Run every command from the project root (the directory holding `package.json`).
 
 **Gate:** a change is done only when the `verify-gate` skill's Verify block passes: `bun run build`, `bun run verify` (format:check → lint → typecheck → test → fallow), the scripted checks, and `node scripts/runtime-smoke.mjs` so Node keeps working.
 
-Bun is the primary runtime and the toolchain: CI pins Bun `1.4.5`; the published floors are `engines.bun` and `engines.node` in `package.json`. `.nvmrc` (`24`) pins the Node used for the secondary-runtime smoke. Dependency versions live in `bun.lock` — read it, never guess one. `npm` is used only to publish, from `.github/workflows/release.yml`.
+Bun is the primary runtime and the toolchain: CI pins Bun `1.4.5`; the published floors are `engines.bun` and `engines.node` in `package.json`. `.nvmrc` (`24`) is the Node for local runs of `node scripts/runtime-smoke.mjs` and for the release job (`node-version-file: .nvmrc`); the CI smoke matrix covers Node 22, 24 and 26. Dependency versions live in `bun.lock` — read it, never guess one. `npm` is used only to publish, from `.github/workflows/release.yml`.
 
 Commits are checked by commitlint (Conventional Commits): `feat: …`, `fix: …`, `chore: …`, `docs: …`, `test: …`, `ci: …`, lowercase subject, header ≤ 100 chars. The pre-commit hook runs lint-staged (`oxlint --fix`, `oxfmt --no-error-on-unmatched-pattern`).
 

@@ -24,7 +24,7 @@ jobs:
       # Bun builds and verifies; npm only uploads (trusted publishing over OIDC, with provenance).
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           registry-url: https://registry.npmjs.org
       - name: tag matches package.json version
         shell: bash
