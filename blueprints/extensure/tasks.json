@@ -235,7 +235,7 @@
       "src/editors/registry.ts",
       "test/vscode.test.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E2-T2",

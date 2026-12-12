@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createAdapterRegistry, defaultRegistry } from "../src/editors/registry.ts";
+import { createAdapterRegistry } from "../src/editors/registry.ts";
 import type { EditorAdapter, EditorInstallation } from "../src/editors/types.ts";
 import type { InstallArtifact } from "../src/sources/types.ts";
 import { createFakeContext, createFakeRunner } from "./helpers/fake-context.ts";
@@ -48,10 +48,6 @@ describe("createAdapterRegistry", () => {
     expect(() => createAdapterRegistry([fakeAdapter, fakeAdapter])).toThrow(
       "duplicate editor adapter for family 'vscode'",
     );
-  });
-
-  it("starts with an empty default registry", () => {
-    expect(defaultRegistry.all()).toEqual([]);
   });
 
   it("drives the adapter contract through the registry with a fake context", async () => {

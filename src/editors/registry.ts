@@ -1,4 +1,5 @@
 import type { EditorAdapter, EditorFamily } from "./types.ts";
+import { vscodeAdapter } from "./vscode/adapter.ts";
 
 export type AdapterRegistry = {
   get(family: EditorFamily): EditorAdapter | undefined;
@@ -19,4 +20,4 @@ export function createAdapterRegistry(adapters: EditorAdapter[]): AdapterRegistr
   };
 }
 
-export const defaultRegistry: AdapterRegistry = createAdapterRegistry([]);
+export const defaultRegistry: AdapterRegistry = createAdapterRegistry([vscodeAdapter]);
