@@ -1,4 +1,6 @@
-import type { EditorAdapter, InstalledExtension } from "../types.ts";
+import path from "node:path";
+
+import type { EditorAdapter, InstalledExtension, InstallOutcome } from "../types.ts";
 import { detectVscodeInstallations } from "./detect.ts";
 
 function parseExtensionLine(line: string): InstalledExtension {
@@ -31,7 +33,34 @@ export const vscodeAdapter: EditorAdapter = {
       .filter((line) => line !== "")
       .map(parseExtensionLine);
   },
-  async install() {
-    throw new Error("VS Code install is implemented in step 12");
+  async install(installation, artifact, context): Promise<InstallOutcome> {
+    const target = artifact.kind === "file" ? path.resolve(artifact.filePath) : artifact.ruleId;
+    const result =
+      installation.cliPath === undefined
+        ? { exitCode: -1, stdout: "", stderr: "spawn-error: no cliPath" }
+        : await context.runCommand(installation.cliPath, [
+            "--install-extension",
+            target,
+            "--force",
+          ]);
+    const base = { ruleId: artifact.ruleId, installation, source: artifact.source };
+    if (result.exitCode === 0) {
+      return {
+        ...base,
+        status: "installed",
+        restartRequired: false,
+        attempts: [{ source: artifact.source }],
+      };
+    }
+    const error =
+      result.exitCode === -1 && result.stderr.startsWith("spawn-error:")
+        ? "spawn-error"
+        : `cli-exit-${result.exitCode}`;
+    return {
+      ...base,
+      status: "failed",
+      restartRequired: false,
+      attempts: [{ source: artifact.source, error }],
+    };
   },
 };
