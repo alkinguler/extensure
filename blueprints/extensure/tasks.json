@@ -201,7 +201,7 @@
       "test/helpers/fake-context.ts",
       "test/registry.test.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E2-T1",
