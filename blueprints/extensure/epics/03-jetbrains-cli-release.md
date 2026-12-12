@@ -13,7 +13,7 @@
 | **Unlocks** | nothing — this is the last epic |
 | **Parallel with** | nothing — the task chain is strictly sequential |
 
-You do not need any other file to complete this epic. Everything below is repeated here on purpose.
+Everything except verbatim file contents is repeated here on purpose. Where a task says its exact content, code or types are in blueprint §9 step N, read that one step of `blueprint.md` and nothing else; every acceptance criterion and Verify command below is complete on its own.
 
 ---
 
@@ -183,7 +183,7 @@ see it. The exact roots table and fixture tree are in blueprint §9 step 13.
 Copied from this task's `acceptance` array in `tasks.json` — identical after the emphasis normalization defined in `agents/blueprint-writer.md` *Acceptance strings*. Each one is decidable by a
 command below, on this machine, during the build.
 
-1. **WHEN** `jetbrainsSearchRoots` is called with fake `win32`, `darwin` and `linux` contexts **THE SYSTEM SHALL** return exactly the documented roots, including one root per `EXTENSURE_JETBRAINS_HOMES` entry.
+1. **WHEN** `jetbrainsSearchRoots` is called with fake `win32`, `darwin` and `linux` contexts that set no `jetbrainsSearchRoots` override **THE SYSTEM SHALL** return exactly these roots in this order — `win32`: `{ProgramFiles}\JetBrains` children, `{LOCALAPPDATA}\Programs` children, `{LOCALAPPDATA}\JetBrains\Toolbox\apps` toolbox; `darwin`: `/Applications` children, `<home>/Applications` children, `<home>/Library/Application Support/JetBrains/Toolbox/apps` toolbox; `linux`: `/opt` children, `/snap` snap, `{XDG_DATA_HOME or <home>/.local/share}/JetBrains/Toolbox/apps` toolbox — omitting any root whose env variable is unset, then one `self` root per non-empty `EXTENSURE_JETBRAINS_HOMES` entry (§9 step 13).
 2. **WHEN** detection runs over standalone, Toolbox `ch-*`, macOS `.app/Contents/Resources` and Linux snap `current` fixture trees **THE SYSTEM SHALL** report each IDE with the `kind` mapped from its `productCode` and its `buildNumber`.
 3. **WHEN** a `product-info.json` carries an unrecognised product code or is not valid JSON **THE SYSTEM SHALL** omit that directory from the detected installations without throwing.
 4. **WHEN** an IDE's product code is `AI` **THE SYSTEM SHALL** derive its plugins directory under the `Google` vendor folder.
@@ -303,7 +303,7 @@ command below, on this machine, during the build.
 1. **WHEN** `extensure check --json` runs against the `test/fixtures/home-basic` context **THE SYSTEM SHALL** write stdout byte-identical to `docs/examples/02-check-json.txt`.
 2. **WHEN** any command runs with `--json` **THE SYSTEM SHALL** write exactly one JSON document followed by one newline to stdout and every diagnostic to stderr.
 3. **WHEN** stdout is not a TTY or `NO_COLOR` is set to a non-empty value **THE SYSTEM SHALL** emit no ANSI escape sequence.
-4. **WHEN** the CLI contract test runs **THE SYSTEM SHALL** produce exit codes 0, 1, 2, 3 and 4 for the five rows of the §5 exit-code table respectively.
+4. **WHEN** the CLI contract test runs **THE SYSTEM SHALL** exit 0 when every rule is satisfied, 1 when a rule is missing, 2 on a usage error, 3 on a config error (`config_not_found`) and 4 when no editor is detected (`no_editors`) (§5 exit-code table).
 5. **WHEN** a usage error occurs with `--json` **THE SYSTEM SHALL** write nothing to stdout and exit 2.
 6. **WHEN** `extensure editors --json` detects installations **THE SYSTEM SHALL** print `{ "installations": [...] }` and exit 0, and SHALL exit 4 when it detects none.
 
@@ -406,7 +406,7 @@ Run both after the last `Verify` command exits 0. If the next task goes wrong,
 **Depends on:** `E3-T4` · **Priority:** p1 — metadata for scope cuts, not a running order
 
 Write `.github/workflows/ci.yml` verbatim from blueprint §9 step 17 (3 OS × Node 22/24/26 running
-`npm ci`, `npm run build`, `npm run verify`, surface, docs examples, workflow assertions and the Node smoke;
+`npm ci`, `npm run build`, `npm run verify`, `node dist/cli/index.js --version`, surface, docs examples, workflow assertions and the Node smoke;
 Bun 1.4.5 and Deno 2.9.9 running only `scripts/runtime-smoke.mjs` against the built CLI; a
 `changelog:` job requiring a `CHANGELOG.md` entry when `docs/surface.md` changes; `contents: read`,
 no `secrets.`). `scripts/runtime-smoke.mjs` is plain JS (`node:` built-ins only), content verbatim
@@ -416,9 +416,9 @@ the `- run: npm run build` line comes before the `- run: npm run verify` line. `
 `- run: bun run verify` to the `ci.yml` text in memory and expects the same runner to return exit code 1. `VERSIONING.md` has six
 sections in order (What is public, Semantic versioning, Deprecation, Runtime floor `>=22.12.0`,
 Release notes rule, How a release happens). `CHANGELOG.md` has `## Unreleased` / `### Added` with the
-initial-release bullet. fallow needs no bundle-path exclusion: verified 2026-12-10 on fallow 3.56.0,
-fallow does not report `blueprints/**` (its discovery ignores the nested workspace), and the
-standalone scripts are entry points because `package.json` registers each as a script. No
+initial-release bullet. fallow's bundle-path exclusion is the emitted `.fallowrc.json`
+(`"ignorePatterns": ["blueprints/**"]`, plus `ignoreExportsUsedInFile: true` so exports referenced
+only inside their own file are not reported), and the standalone scripts are entry points because `package.json` registers each as a script. No
 `package.json` edit is needed; the task does not pass until `npm run verify` exits 0.
 
 **Files**
@@ -433,7 +433,7 @@ standalone scripts are entry points because `package.json` registers each as a s
 Copied from this task's `acceptance` array in `tasks.json` — identical after the emphasis normalization defined in `agents/blueprint-writer.md` *Acceptance strings*. Each one is decidable by a
 command below, on this machine, during the build.
 
-1. **WHEN** `node scripts/check-workflows.ts` runs **THE SYSTEM SHALL** exit 0 only if `ci.yml` runs every §20.1 line except the local-only skip/only grep, with `npm run build` before `npm run verify`, on ubuntu, macOS and Windows for Node 22, 24 and 26, and runs `scripts/runtime-smoke.mjs` under Bun 1.4.5 and Deno 2.9.9.
+1. **WHEN** `node scripts/check-workflows.ts` runs **THE SYSTEM SHALL** exit 0 only if `ci.yml` runs `npm ci`, `npm run build`, `npm run verify`, `node dist/cli/index.js --version`, `node scripts/check-surface.ts`, `node scripts/check-docs-examples.ts` and `node scripts/check-workflows.ts` (every §20.1 line except the local-only skip/only grep), with `npm run build` before `npm run verify`, on ubuntu, macOS and Windows for Node 22, 24 and 26, and runs `scripts/runtime-smoke.mjs` under Bun 1.4.5 and Deno 2.9.9.
 2. **WHEN** `node scripts/runtime-smoke.mjs` runs under Node after `npm run build` **THE SYSTEM SHALL** exit 0 after `--help` matches `docs/examples/01-help.txt`, `--version` prints the `package.json` version, an unknown flag exits 2, and `check --json` against its temp fixture exits 0 with one JSON document.
 3. **WHEN** `ci.yml` contains a step running `npm run verify` or `fallow` under Bun or Deno **THE SYSTEM SHALL** make `scripts/check-workflows.ts` exit 1.
 4. **WHEN** `npm run verify` runs locally under Node **THE SYSTEM SHALL** exit 0 including `npm run fallow`.
@@ -536,6 +536,11 @@ the npm trusted-publisher setup are not build gates — they are post-build manu
 
 ## Pitfalls
 
+- **A real RustRover breaking the local smoke.** `scripts/runtime-smoke.mjs` redirects every
+  per-user and Windows root into its temp dir, but not the absolute system roots `/Applications`,
+  `/opt` and `/snap`. On a macOS or Linux host with RustRover installed there, its local `check`
+  sees the real IDE and exits 1. That is the host, not the script: run the gate in CI or on a host
+  without it, and never edit the smoke to pass.
 - **Writing to stdout on a usage error.** Even with `--json`, exit 2 writes stderr only; the
   contract test checks stdout is empty.
 - **Zip-slip leftovers.** A rejected archive must leave no `oxc-plugin` folder and no
@@ -550,8 +555,8 @@ the npm trusted-publisher setup are not build gates — they are post-build manu
   `-g`/`link` install, lets dependencies resolve from the repo and hides a broken `files` list.
 - **fallow flagging standalone scripts as unused files.** Every `scripts/*` file is registered as a
   `package.json` script (`check:readme`, `check:surface`, `check:docs`, `check:workflows`,
-  `smoke:runtime`), which makes it a fallow entry point. fallow does not report `blueprints/**`
-  (verified 2026-12-10 on fallow 3.56.0).
+  `smoke:runtime`), which makes it a fallow entry point. `.fallowrc.json` excludes `blueprints/**`
+  with a literal `ignorePatterns` entry, so the bundle's second `package.json` is never analysed.
 
 ## Before moving on
 

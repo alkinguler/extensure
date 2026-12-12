@@ -16,7 +16,7 @@ description: Add support for a new editor family (for example Zed, Neovim, Visua
 2. Create `src/editors/<family>/detect.ts` (returns `EditorInstallation[]` from `RuntimeContext` roots and PATH only), `src/editors/<family>/adapter.ts` (implements `detect`, `listInstalled`, `install`). Private helpers stay in those files.
 3. Spawn processes only through `context.runCommand`; read files only under paths derived from `context.homeDir`, `context.env` and `context.platform`. Never touch `process.env` or `node:child_process` directly.
 4. Register the adapter in `src/editors/registry.ts`. Add the family key to the `editors` object and its variant kinds to the `only` enum in `src/config/schema.ts`.
-5. Add fixture trees under `test/fixtures/<family>-*/` and `test/<family>.test.ts` using a fake runner and a fake `RuntimeContext` per OS (`win32`, `darwin`, `linux`).
+5. Generate fixture trees into a per-test temp dir (`mkdtemp`) — never commit them — and write `test/<family>.test.ts` using a fake runner and a fake `RuntimeContext` per OS (`win32`, `darwin`, `linux`).
 6. If a public type changes, update `docs/surface.md` in the same change.
 
 ## Verify

@@ -63,7 +63,15 @@ describe("createAdapterRegistry", () => {
     if (adapter === undefined) return;
 
     const installations: EditorInstallation[] = await adapter.detect(context);
-    expect(installations).toHaveLength(1);
+    expect(installations).toEqual([
+      {
+        family: "vscode",
+        kind: "vscode",
+        name: "Fake Code",
+        version: "1.0.0",
+        cliPath: "/fake/code",
+      },
+    ]);
     const installation = installations[0] as EditorInstallation;
 
     expect(await adapter.listInstalled(installation, context)).toEqual([
@@ -76,10 +84,14 @@ describe("createAdapterRegistry", () => {
       ruleId: "a.b",
       filePath: "/tmp/a.vsix",
     };
-    const outcome = await adapter.install(installation, artifact, context);
-    expect(outcome.status).toBe("installed");
-    expect(outcome.source).toBe("folder");
-    expect(outcome.attempts).toEqual([{ source: "folder" }]);
+    expect(await adapter.install(installation, artifact, context)).toEqual({
+      ruleId: "a.b",
+      installation,
+      source: "folder",
+      status: "installed",
+      restartRequired: false,
+      attempts: [{ source: "folder" }],
+    });
   });
 });
 

@@ -43,7 +43,7 @@ TypeScript 6 (ESM, `nodenext`) · Node `node:` built-ins + global `fetch` only �
 |---|---|---|
 | `src/cli/**` | `core`, `config`, `editors/registry.ts`, `utils` | Contain domain logic; read `process.env` outside `main.ts` (build the `RuntimeContext` there) |
 | `src/core/**` | `config`, `editors`, `sources`, `utils` | Write to stdout/stderr; call `process.exit` |
-| `src/editors/**` | `editors/types.ts`, `sources/types.ts`, `utils` | Import `core` or `cli`; spawn processes except through the injected `runCommand` |
+| `src/editors/**` | `editors/types.ts`, `sources/types.ts`, `utils`, `config/schema.ts` (types only) | Import `core` or `cli`; spawn processes except through the injected `runCommand` |
 | `src/sources/**` | `sources/types.ts`, `utils`, `config/schema.ts` (types), `editors/types.ts` (types), `editors/jetbrains/plugins.ts` (the `plugin.xml` reader) | Import `editors` adapters, `core` or `cli` |
 | `src/config/**` | `zod`, `utils` | Import `core`, `editors`, `cli` |
 | `src/utils/**` | `node:` built-ins only | Contain anything editor- or extension-specific |
@@ -114,6 +114,6 @@ Build order and acceptance criteria: `blueprints/extensure/tasks.json` and `blue
 2. Exit codes follow the table above exactly; tests assert the specific code, never just "non-zero".
 3. `src/index.ts` exports exactly the names in `docs/surface.md`; `node scripts/check-surface.ts` must pass after any change to it.
 4. The built CLI lives at `dist/cli/index.js` — the `bin` in `package.json`, `tsconfig.build.json` (`rootDir` `src`, `outDir` `dist`) and every command agree on that path.
-5. Never edit `package.json`, `tsconfig*.json`, `vitest.config.ts`, `.oxlintrc.json`, `.oxfmtrc.json` or the husky hooks unless the current task says so. Never edit `schema.json` by hand — `npm run build` writes it.
+5. Never edit `package.json`, `tsconfig*.json`, `vitest.config.ts`, `.oxlintrc.json`, `.oxfmtrc.json`, `.fallowrc.json` or the husky hooks unless the current task says so. Never edit `schema.json` by hand — `npm run build` writes it.
 6. Never commit secrets, `dist/`, `coverage/` or `*.tgz`. Never publish from a laptop — releases go through `.github/workflows/release.yml`.
 7. Never mark a task done with a failing gate command.

@@ -16,6 +16,7 @@
       "npm run lint",
       "npm run typecheck",
       "node scripts/check-readme-examples.ts",
+      "node scripts/check-readme-examples.ts --self-test",
       "test -s docs/examples/01-help.txt",
       "test -s docs/examples/02-check-json.txt",
       "test -s docs/examples/03-unknown-flag.txt",
@@ -180,7 +181,7 @@
     "acceptance": [
       "WHEN a registry is created with one adapter per family THE SYSTEM SHALL return that adapter from `get(family)`, `undefined` for an unregistered family, and every adapter from `all()`",
       "WHEN two adapters register the same family THE SYSTEM SHALL throw `duplicate editor adapter for family '<family>'`",
-      "WHEN a fake adapter's `detect`, `listInstalled` and `install` are called through the registry with a fake `RuntimeContext` THE SYSTEM SHALL return the `EditorInstallation[]`, `InstalledExtension[]` and `InstallOutcome` shapes of §4",
+      "WHEN a fake adapter's `detect`, `listInstalled` and `install` are called through the registry with a fake `RuntimeContext` THE SYSTEM SHALL return `[{ family: \"vscode\", kind: \"vscode\", name: \"Fake Code\", version: \"1.0.0\", cliPath: \"/fake/code\" }]` from `detect`, `[{ id: \"a.b\", version: \"1.2.3\" }]` from `listInstalled`, and from `install` the outcome `{ ruleId: \"a.b\", installation, source: \"folder\", status: \"installed\", restartRequired: false, attempts: [{ source: \"folder\" }] }` (§4 shapes)",
       "WHEN `npm run test -- test/registry.test.ts`, `npm run typecheck` and `npm run lint` run THE SYSTEM SHALL exit 0 on each"
     ],
     "verify": [
@@ -416,7 +417,7 @@
     "dependencies": ["E2-T6"],
     "priority": "p0",
     "acceptance": [
-      "WHEN `jetbrainsSearchRoots` is called with fake `win32`, `darwin` and `linux` contexts THE SYSTEM SHALL return exactly the documented roots, including one root per `EXTENSURE_JETBRAINS_HOMES` entry.",
+      "WHEN `jetbrainsSearchRoots` is called with fake `win32`, `darwin` and `linux` contexts that set no `jetbrainsSearchRoots` override THE SYSTEM SHALL return exactly these roots in this order — `win32`: `{ProgramFiles}\\JetBrains` children, `{LOCALAPPDATA}\\Programs` children, `{LOCALAPPDATA}\\JetBrains\\Toolbox\\apps` toolbox; `darwin`: `/Applications` children, `<home>/Applications` children, `<home>/Library/Application Support/JetBrains/Toolbox/apps` toolbox; `linux`: `/opt` children, `/snap` snap, `{XDG_DATA_HOME or <home>/.local/share}/JetBrains/Toolbox/apps` toolbox — omitting any root whose env variable is unset, then one `self` root per non-empty `EXTENSURE_JETBRAINS_HOMES` entry (§9 step 13).",
       "WHEN detection runs over standalone, Toolbox `ch-*`, macOS `.app/Contents/Resources` and Linux snap `current` fixture trees THE SYSTEM SHALL report each IDE with the `kind` mapped from its `productCode` and its `buildNumber`.",
       "WHEN a `product-info.json` carries an unrecognised product code or is not valid JSON THE SYSTEM SHALL omit that directory from the detected installations without throwing.",
       "WHEN an IDE's product code is `AI` THE SYSTEM SHALL derive its plugins directory under the `Google` vendor folder.",
@@ -483,7 +484,7 @@
       "WHEN `extensure check --json` runs against the `test/fixtures/home-basic` context THE SYSTEM SHALL write stdout byte-identical to `docs/examples/02-check-json.txt`.",
       "WHEN any command runs with `--json` THE SYSTEM SHALL write exactly one JSON document followed by one newline to stdout and every diagnostic to stderr.",
       "WHEN stdout is not a TTY or `NO_COLOR` is set to a non-empty value THE SYSTEM SHALL emit no ANSI escape sequence.",
-      "WHEN the CLI contract test runs THE SYSTEM SHALL produce exit codes 0, 1, 2, 3 and 4 for the five rows of the §5 exit-code table respectively.",
+      "WHEN the CLI contract test runs THE SYSTEM SHALL exit 0 when every rule is satisfied, 1 when a rule is missing, 2 on a usage error, 3 on a config error (`config_not_found`) and 4 when no editor is detected (`no_editors`) (§5 exit-code table).",
       "WHEN a usage error occurs with `--json` THE SYSTEM SHALL write nothing to stdout and exit 2.",
       "WHEN `extensure editors --json` detects installations THE SYSTEM SHALL print `{ \"installations\": [...] }` and exit 0, and SHALL exit 4 when it detects none."
     ],
@@ -557,7 +558,7 @@
     "dependencies": ["E3-T4"],
     "priority": "p1",
     "acceptance": [
-      "WHEN `node scripts/check-workflows.ts` runs THE SYSTEM SHALL exit 0 only if `ci.yml` runs every §20.1 line except the local-only skip/only grep, with `npm run build` before `npm run verify`, on ubuntu, macOS and Windows for Node 22, 24 and 26, and runs `scripts/runtime-smoke.mjs` under Bun 1.4.5 and Deno 2.9.9.",
+      "WHEN `node scripts/check-workflows.ts` runs THE SYSTEM SHALL exit 0 only if `ci.yml` runs `npm ci`, `npm run build`, `npm run verify`, `node dist/cli/index.js --version`, `node scripts/check-surface.ts`, `node scripts/check-docs-examples.ts` and `node scripts/check-workflows.ts` (every §20.1 line except the local-only skip/only grep), with `npm run build` before `npm run verify`, on ubuntu, macOS and Windows for Node 22, 24 and 26, and runs `scripts/runtime-smoke.mjs` under Bun 1.4.5 and Deno 2.9.9.",
       "WHEN `node scripts/runtime-smoke.mjs` runs under Node after `npm run build` THE SYSTEM SHALL exit 0 after `--help` matches `docs/examples/01-help.txt`, `--version` prints the `package.json` version, an unknown flag exits 2, and `check --json` against its temp fixture exits 0 with one JSON document.",
       "WHEN `ci.yml` contains a step running `npm run verify` or `fallow` under Bun or Deno THE SYSTEM SHALL make `scripts/check-workflows.ts` exit 1.",
       "WHEN `npm run verify` runs locally under Node THE SYSTEM SHALL exit 0 including `npm run fallow`.",

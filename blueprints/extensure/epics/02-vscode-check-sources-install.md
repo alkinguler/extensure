@@ -13,7 +13,7 @@
 | **Unlocks** | `03-jetbrains-cli-release` |
 | **Parallel with** | nothing — the task chain is strictly sequential |
 
-You do not need any other file to complete this epic. Everything below is repeated here on purpose.
+Everything except verbatim file contents is repeated here on purpose. Where a task says its exact content, code or types are in blueprint §9 step N, read that one step of `blueprint.md` and nothing else; every acceptance criterion and Verify command below is complete on its own.
 
 ---
 
@@ -263,7 +263,9 @@ Run both after the last `Verify` command exits 0. If the next task goes wrong,
 **Depends on:** `E2-T2` · **Priority:** p0 — metadata for scope cuts, not a running order
 
 Create the only barrel and turn the surface check into a two-directional gate for the library rows:
-value rows against `Object.keys` of the runtime exports of `dist/index.js`, type rows against the
+value rows against `Object.keys` of the runtime exports of `dist/index.js` — imported by package name
+(`await import(packageName)` with `packageName = "@arukin/extensure"`), so Node resolves it through
+`package.json` `exports["."]` exactly as a consumer would — type rows against the
 `export type` names in `dist/index.d.ts` (a runtime import cannot see erased types). `src/index.ts`
 is an explicit allowlist — no `export *`. `src/core/install.ts` gets the public `InstallOptions` and
 `InstallReport` interfaces plus an `install()` that rejects until `E2-T6`, so every declared row is

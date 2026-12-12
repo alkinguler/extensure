@@ -12,7 +12,7 @@
 | **Unlocks** | `02-vscode-check-sources-install` |
 | **Parallel with** | nothing — every later epic builds on the adapter contract and primitives produced here |
 
-You do not need any other file to complete this epic. Everything below is repeated here on purpose.
+Everything except verbatim file contents is repeated here on purpose. Where a task says its exact content, code or types are in blueprint §9 step N, read that one step of `blueprint.md` and nothing else; every acceptance criterion and Verify command below is complete on its own.
 
 ---
 
@@ -173,6 +173,7 @@ npm run format:check
 npm run lint
 npm run typecheck
 node scripts/check-readme-examples.ts
+node scripts/check-readme-examples.ts --self-test
 test -s docs/examples/01-help.txt
 test -s docs/examples/02-check-json.txt
 test -s docs/examples/03-unknown-flag.txt
@@ -444,7 +445,7 @@ command below, on this machine, during the build.
 
 1. **WHEN** a registry is created with one adapter per family **THE SYSTEM SHALL** return that adapter from `get(family)`, `undefined` for an unregistered family, and every adapter from `all()`
 2. **WHEN** two adapters register the same family **THE SYSTEM SHALL** throw `duplicate editor adapter for family '<family>'`
-3. **WHEN** a fake adapter's `detect`, `listInstalled` and `install` are called through the registry with a fake `RuntimeContext` **THE SYSTEM SHALL** return the `EditorInstallation[]`, `InstalledExtension[]` and `InstallOutcome` shapes of §4
+3. **WHEN** a fake adapter's `detect`, `listInstalled` and `install` are called through the registry with a fake `RuntimeContext` **THE SYSTEM SHALL** return `[{ family: "vscode", kind: "vscode", name: "Fake Code", version: "1.0.0", cliPath: "/fake/code" }]` from `detect`, `[{ id: "a.b", version: "1.2.3" }]` from `listInstalled`, and from `install` the outcome `{ ruleId: "a.b", installation, source: "folder", status: "installed", restartRequired: false, attempts: [{ source: "folder" }] }` (§4 shapes)
 4. **WHEN** `npm run test -- test/registry.test.ts`, `npm run typecheck` and `npm run lint` run **THE SYSTEM SHALL** exit 0 on each
 
 **Verify** — every command, in order, run from the project root.

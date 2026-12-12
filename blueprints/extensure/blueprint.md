@@ -282,6 +282,7 @@ extensure/
 ├── vitest.config.ts                      # [ws] test include/exclude, coverage reporters json + text
 ├── .oxlintrc.json                        # [ws] lint rules + ignorePatterns incl. blueprints/**
 ├── .oxfmtrc.json                         # [ws] format config + ignorePatterns incl. blueprints/**
+├── .fallowrc.json                        # [ws] fallow config: ignorePatterns blueprints/**, ignoreExportsUsedInFile
 ├── commitlint.config.js                  # [ws] extends @commitlint/config-conventional
 ├── .gitignore                            # [ws] node_modules, dist, coverage, *.tgz
 ├── .gitattributes                        # [ws] * text=auto eol=lf — goldens are LF on every checkout
@@ -292,7 +293,7 @@ extensure/
 │   ├── index.js / index.d.ts             # library entry (package `exports["."]`)
 │   └── cli/index.js                      # the binary — the literal path every Verify and `bin` use
 ├── coverage/                             # [gen] by `npm run test:coverage`; ignored
-└── blueprints/extensure/                 # this bundle; excluded by every tool config that walks the tree and by package `files`; fallow verified not to report it
+└── blueprints/extensure/                 # this bundle; excluded by every tool config that walks the tree (fallow via `.fallowrc.json`) and by package `files`
 ```
 
 **Boundary rules**
@@ -1128,10 +1129,13 @@ has 2. Leaving any `<the … verbatim>` line in the README makes the identity ch
 type stripping (§19.6 resolution matrix, *Standalone scripts* row):
 
 ```ts
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 type FencedBlock = { language: string; content: string; endIndex: number };
 type ExamplePair = { goldenPath: string; invocation: string; expectedOutput: string };
+type CheckResult = { failures: string[]; exampleCount: number; exitCode: number };
 
 const markerPattern = /^<!-- example: (docs\/examples\/\d{2}-[a-z0-9-]+\.txt) -->$/;
 const expectedExampleCount = 3;
@@ -1156,67 +1160,146 @@ function readFencedBlock(lines: string[], startIndex: number): FencedBlock | und
   return { language, content: `${contentLines.join("\n")}\n`, endIndex: closingIndex };
 }
 
-const failures: string[] = [];
-const readmeLines = normalizeLineEndings(await readFile("README.md", "utf8")).split("\n");
-const pairs: ExamplePair[] = [];
+async function checkExamples(rootDirectory: string): Promise<CheckResult> {
+  const failures: string[] = [];
+  const readmeText = await readFile(path.join(rootDirectory, "README.md"), "utf8");
+  const readmeLines = normalizeLineEndings(readmeText).split("\n");
+  const pairs: ExamplePair[] = [];
 
-for (const [lineIndex, line] of readmeLines.entries()) {
-  const markerMatch = markerPattern.exec(line);
-  if (markerMatch === null) continue;
-  const goldenPath = markerMatch[1];
-  const invocationBlock = readFencedBlock(readmeLines, lineIndex + 1);
-  const outputBlock =
-    invocationBlock === undefined
-      ? undefined
-      : readFencedBlock(readmeLines, invocationBlock.endIndex + 1);
-  if (invocationBlock?.language !== "sh" || outputBlock?.language !== "text") {
-    failures.push(`${goldenPath}: marker must be followed by a sh block and then a text block`);
-    continue;
+  for (const [lineIndex, line] of readmeLines.entries()) {
+    const markerMatch = markerPattern.exec(line);
+    if (markerMatch === null) continue;
+    const goldenPath = markerMatch[1];
+    const invocationBlock = readFencedBlock(readmeLines, lineIndex + 1);
+    const outputBlock =
+      invocationBlock === undefined
+        ? undefined
+        : readFencedBlock(readmeLines, invocationBlock.endIndex + 1);
+    if (invocationBlock?.language !== "sh" || outputBlock?.language !== "text") {
+      failures.push(`${goldenPath}: marker must be followed by a sh block and then a text block`);
+      continue;
+    }
+    if (invocationBlock.content.trimEnd().includes("\n")) {
+      failures.push(`${goldenPath}: the invocation block must be exactly one line`);
+    }
+    pairs.push({
+      goldenPath,
+      invocation: invocationBlock.content.trimEnd(),
+      expectedOutput: outputBlock.content,
+    });
   }
-  if (invocationBlock.content.trimEnd().includes("\n")) {
-    failures.push(`${goldenPath}: the invocation block must be exactly one line`);
+
+  if (pairs.length !== expectedExampleCount) {
+    failures.push(`README.md: expected ${expectedExampleCount} examples, found ${pairs.length}`);
   }
-  pairs.push({
-    goldenPath,
-    invocation: invocationBlock.content.trimEnd(),
-    expectedOutput: outputBlock.content,
-  });
+
+  const goldenNames = (await readdir(path.join(rootDirectory, "docs/examples"))).filter((name) =>
+    name.endsWith(".txt"),
+  );
+  const referencedPaths = new Set(pairs.map((pair) => pair.goldenPath));
+  for (const goldenName of goldenNames) {
+    if (!referencedPaths.has(`docs/examples/${goldenName}`)) {
+      failures.push(`docs/examples/${goldenName}: no README example references this golden`);
+    }
+  }
+
+  for (const pair of pairs) {
+    let goldenText: string;
+    try {
+      goldenText = normalizeLineEndings(
+        await readFile(path.join(rootDirectory, pair.goldenPath), "utf8"),
+      );
+    } catch {
+      failures.push(`${pair.goldenPath}: golden file is missing`);
+      continue;
+    }
+    if (goldenText !== pair.expectedOutput) {
+      failures.push(
+        `${pair.goldenPath}: README block for '${pair.invocation}' differs from the golden`,
+      );
+    }
+  }
+
+  return { failures, exampleCount: pairs.length, exitCode: failures.length === 0 ? 0 : 1 };
 }
 
-if (pairs.length !== expectedExampleCount) {
-  failures.push(`README.md: expected ${expectedExampleCount} examples, found ${pairs.length}`);
-}
-
-const goldenNames = (await readdir("docs/examples")).filter((name) => name.endsWith(".txt"));
-const referencedPaths = new Set(pairs.map((pair) => pair.goldenPath));
-for (const goldenName of goldenNames) {
-  if (!referencedPaths.has(`docs/examples/${goldenName}`)) {
-    failures.push(`docs/examples/${goldenName}: no README example references this golden`);
+async function copyContract(
+  destinationDirectory: string,
+  readmeText: string,
+  goldenNames: string[],
+): Promise<void> {
+  await mkdir(path.join(destinationDirectory, "docs/examples"), { recursive: true });
+  await writeFile(path.join(destinationDirectory, "README.md"), readmeText);
+  for (const goldenName of goldenNames) {
+    const goldenText = await readFile(path.join("docs/examples", goldenName), "utf8");
+    await writeFile(path.join(destinationDirectory, "docs/examples", goldenName), goldenText);
   }
 }
 
-for (const pair of pairs) {
-  let goldenText: string;
+async function runSelfTest(): Promise<number> {
+  const readmeText = await readFile("README.md", "utf8");
+  const goldenNames = (await readdir("docs/examples")).filter((name) => name.endsWith(".txt"));
+  const scratchDirectory = await mkdtemp(path.join(os.tmpdir(), "extensure-readme-self-test-"));
+  const problems: string[] = [];
   try {
-    goldenText = normalizeLineEndings(await readFile(pair.goldenPath, "utf8"));
-  } catch {
-    failures.push(`${pair.goldenPath}: golden file is missing`);
-    continue;
+    const orphanDirectory = path.join(scratchDirectory, "orphan");
+    await copyContract(orphanDirectory, readmeText, goldenNames);
+    await writeFile(path.join(orphanDirectory, "docs/examples/99-orphan.txt"), "orphan\n");
+    const orphanResult = await checkExamples(orphanDirectory);
+    if (
+      orphanResult.exitCode !== 1 ||
+      !orphanResult.failures.some((failure) => failure.includes("99-orphan.txt"))
+    ) {
+      problems.push("an unreferenced golden (99-orphan.txt) was not rejected");
+    }
+
+    const missingDirectory = path.join(scratchDirectory, "missing");
+    const firstGoldenName = goldenNames[0] ?? "01-help.txt";
+    await copyContract(
+      missingDirectory,
+      readmeText.replace(`docs/examples/${firstGoldenName}`, "docs/examples/98-missing.txt"),
+      goldenNames,
+    );
+    const missingResult = await checkExamples(missingDirectory);
+    if (
+      missingResult.exitCode !== 1 ||
+      !missingResult.failures.some((failure) => failure.includes("98-missing.txt"))
+    ) {
+      problems.push("a marker naming a missing golden (98-missing.txt) was not rejected");
+    }
+  } finally {
+    await rm(scratchDirectory, { recursive: true, force: true });
   }
-  if (goldenText !== pair.expectedOutput) {
-    failures.push(`${pair.goldenPath}: README block for '${pair.invocation}' differs from the golden`);
+
+  for (const problem of problems) process.stderr.write(`self-test: ${problem}\n`);
+  if (problems.length === 0) {
+    process.stdout.write(
+      "check-readme-examples: self-test passed (unreferenced and missing goldens are rejected)\n",
+    );
   }
+  return problems.length === 0 ? 0 : 1;
 }
 
-for (const failure of failures) process.stderr.write(`check-readme-examples: ${failure}\n`);
-if (failures.length === 0) {
-  process.stdout.write(`check-readme-examples: ${pairs.length} examples match\n`);
+if (process.argv.includes("--self-test")) {
+  process.exitCode = await runSelfTest();
+} else {
+  const result = await checkExamples(process.cwd());
+  for (const failure of result.failures) {
+    process.stderr.write(`check-readme-examples: ${failure}\n`);
+  }
+  if (result.exitCode === 0) {
+    process.stdout.write(`check-readme-examples: ${result.exampleCount} examples match\n`);
+  }
+  process.exitCode = result.exitCode;
 }
-process.exitCode = failures.length === 0 ? 0 : 1;
 ```
 
 Exit codes: 0 means every example matches. 1 means drift, a missing golden or a malformed README
-pair. If Node cannot read `README.md` or `docs/examples`, Node's own uncaught-error exit applies.
+pair. With `--self-test` the script checks no real example: it runs the same `checkExamples`
+function a normal run uses against two temp copies of the contract — one with an extra
+`docs/examples/99-orphan.txt` no marker references, one whose first marker names
+`docs/examples/98-missing.txt` — and exits 0 only if both return exit code 1 and name that file;
+otherwise it prints which case was not rejected and exits 1. If Node cannot read `README.md` or `docs/examples`, Node's own uncaught-error exit applies.
 Nothing else in this step needs a new package.
 
 **Done when**
@@ -1231,6 +1314,7 @@ npm run format:check                                         # expect: exit 0 �
 npm run lint                                                 # expect: exit 0
 npm run typecheck                                            # expect: exit 0 — the script type-checks under allowImportingTsExtensions
 node scripts/check-readme-examples.ts                        # expect: exit 0, prints "check-readme-examples: 3 examples match"
+node scripts/check-readme-examples.ts --self-test            # expect: exit 0 — an unreferenced golden and a marker naming a missing golden are each rejected with exit 1
 test -s docs/examples/01-help.txt                            # expect: exit 0
 test -s docs/examples/02-check-json.txt                      # expect: exit 0
 test -s docs/examples/03-unknown-flag.txt                    # expect: exit 0
@@ -1450,7 +1534,7 @@ git tag step-02-cli-skeleton
 **Do**
 
 Declare everything extensure exposes. The surface is split by what survives to runtime:
-- **value exports** are compared, from step 9, with `Object.keys(await import("../dist/index.js"))`;
+- **value exports** are compared, from step 9, with `Object.keys` of the built library imported by package name (`await import(packageName)` with `packageName = "@arukin/extensure"`, resolved through `package.json` `exports["."]` to `dist/index.js`);
 - **type exports** are compared, from step 9, with the `export type { … }` declarations in
   `dist/index.d.ts` (types are erased at runtime, so a runtime import cannot see them);
 - **commands** are compared, from this step, with the built CLI's `--help`.
@@ -2406,17 +2490,17 @@ The test cases:
 2. `createAdapterRegistry([fakeAdapter, fakeAdapter])` throws
    `duplicate editor adapter for family 'vscode'`.
 3. Through the registry, with `createFakeContext({ commands: { "/fake/code --list-extensions": { exitCode: 0, stdout: "a.b@1.2.3\n" } } })`:
-   - `detect` returns one installation;
+   - `detect` deep-equals the one installation above;
    - `listInstalled` returns `[{ id: "a.b", version: "1.2.3" }]`;
    - `install` with `{ source: "folder", kind: "file", ruleId: "a.b", filePath: "/tmp/a.vsix" }`
-     returns status `installed`, source `folder` and `attempts` `[{ source: "folder" }]`.
+     deep-equals `{ ruleId: "a.b", installation, source: "folder", status: "installed", restartRequired: false, attempts: [{ source: "folder" }] }`.
 4. `createFakeRunner({})` records `calls` in order, and an unknown command resolves
    `{ exitCode: -1, stdout: "", stderr: "spawn-error: ENOENT" }`.
 
 **Done when**
 - [ ] WHEN a registry is created with one adapter per family THE SYSTEM SHALL return that adapter from `get(family)`, `undefined` for an unregistered family, and every adapter from `all()`
 - [ ] WHEN two adapters register the same family THE SYSTEM SHALL throw `duplicate editor adapter for family '<family>'`
-- [ ] WHEN a fake adapter's `detect`, `listInstalled` and `install` are called through the registry with a fake `RuntimeContext` THE SYSTEM SHALL return the `EditorInstallation[]`, `InstalledExtension[]` and `InstallOutcome` shapes of §4
+- [ ] WHEN a fake adapter's `detect`, `listInstalled` and `install` are called through the registry with a fake `RuntimeContext` THE SYSTEM SHALL return `[{ family: "vscode", kind: "vscode", name: "Fake Code", version: "1.0.0", cliPath: "/fake/code" }]` from `detect`, `[{ id: "a.b", version: "1.2.3" }]` from `listInstalled`, and from `install` the outcome `{ ruleId: "a.b", installation, source: "folder", status: "installed", restartRequired: false, attempts: [{ source: "folder" }] }` (§4 shapes)
 - [ ] WHEN `npm run test -- test/registry.test.ts`, `npm run typecheck` and `npm run lint` run THE SYSTEM SHALL exit 0 on each
 
 **Verify**
@@ -2844,14 +2928,18 @@ ignores `schema.json`.
 1. Insert this block after the command comparison and before the failure report:
 
 ```ts
+// Import the library by its own package name, so Node resolves it through package.json
+// `exports["."]` exactly as a consumer's `import "@arukin/extensure"` does. The specifier is a
+// variable so `npm run typecheck` never needs dist/ to exist.
+const packageName = "@arukin/extensure";
 let runtimeExportNames: string[] = [];
 try {
-  const libraryModule: Record<string, unknown> = await import(
-    new URL("../dist/index.js", import.meta.url).href
-  );
+  const libraryModule: Record<string, unknown> = await import(packageName);
   runtimeExportNames = Object.keys(libraryModule);
 } catch {
-  exitWithSetupError("cannot import dist/index.js (run npm run build first)");
+  exitWithSetupError(
+    "cannot import @arukin/extensure through package.json exports (run npm run build first)",
+  );
 }
 compareNames(
   "value export",
@@ -2883,13 +2971,17 @@ compareNames(
 );
 ```
 
+   Node resolves a package's own name from inside it (package self-reference) through the nearest
+   `package.json` whose `name` matches and that declares `exports`, so this import exercises
+   `exports["."].default` → `./dist/index.js`. A broken `exports` entry now fails this step's
+   Verify with exit 2 instead of shipping.
 2. Replace the success message with
    ``check-surface: commands, value exports and type exports match (surface frozen at step 9)\n``.
 3. Change nothing else. Exit codes stay 0 (match), 1 (drift) and 2 (setup error, which now also
-   covers a missing `dist/index.js` or `dist/index.d.ts`).
+   covers a missing `dist/index.js` or `dist/index.d.ts` and an `exports["."]` that does not resolve).
 
-How the check runs: value rows are compared with the runtime export names of the built module, a
-medium in which value exports exist. Type rows are compared with a static parse of the emitted
+How the check runs: value rows are compared with the runtime export names of the built module, loaded
+through the package's own `exports` map, a medium in which value exports exist. Type rows are compared with a static parse of the emitted
 declaration file, a medium in which type-only exports exist. Neither comparison asks a medium for
 something it cannot see.
 
@@ -3200,7 +3292,7 @@ Add the second editor family behind the step-6 `EditorAdapter` contract. `check`
     Assertions: every listed IDE is detected with the right `kind` and `buildNumber`; `FL` and `broken` are absent; `listPluginsDirectory(<root>/plugins)` returns exactly the oxc plugin (`0.5.0`) and `Single Name`; and the adapter's `listInstalled` for the WebStorm installation includes `{ id: "JavaScript", version: "", bundled: true }` when the context's `APPDATA`/`XDG_DATA_HOME` point the derived `pluginsDir` at `<root>/plugins` (set `context.platform` to `"win32"` on a Windows host and `"linux"` elsewhere for this one case, so the derived path is host-native).
 
 **Done when**
-- [ ] WHEN `jetbrainsSearchRoots` is called with fake `win32`, `darwin` and `linux` contexts THE SYSTEM SHALL return exactly the documented roots, including one root per `EXTENSURE_JETBRAINS_HOMES` entry.
+- [ ] WHEN `jetbrainsSearchRoots` is called with fake `win32`, `darwin` and `linux` contexts that set no `jetbrainsSearchRoots` override THE SYSTEM SHALL return exactly these roots in this order — `win32`: `{ProgramFiles}\JetBrains` children, `{LOCALAPPDATA}\Programs` children, `{LOCALAPPDATA}\JetBrains\Toolbox\apps` toolbox; `darwin`: `/Applications` children, `<home>/Applications` children, `<home>/Library/Application Support/JetBrains/Toolbox/apps` toolbox; `linux`: `/opt` children, `/snap` snap, `{XDG_DATA_HOME or <home>/.local/share}/JetBrains/Toolbox/apps` toolbox — omitting any root whose env variable is unset, then one `self` root per non-empty `EXTENSURE_JETBRAINS_HOMES` entry (§9 step 13).
 - [ ] WHEN detection runs over standalone, Toolbox `ch-*`, macOS `.app/Contents/Resources` and Linux snap `current` fixture trees THE SYSTEM SHALL report each IDE with the `kind` mapped from its `productCode` and its `buildNumber`.
 - [ ] WHEN a `product-info.json` carries an unrecognised product code or is not valid JSON THE SYSTEM SHALL omit that directory from the detected installations without throwing.
 - [ ] WHEN an IDE's product code is `AI` THE SYSTEM SHALL derive its plugins directory under the `Google` vendor folder.
@@ -3313,7 +3405,7 @@ Turn the step-2 skeleton into a real CLI for the two read-only commands, and pin
 - [ ] WHEN `extensure check --json` runs against the `test/fixtures/home-basic` context THE SYSTEM SHALL write stdout byte-identical to `docs/examples/02-check-json.txt`.
 - [ ] WHEN any command runs with `--json` THE SYSTEM SHALL write exactly one JSON document followed by one newline to stdout and every diagnostic to stderr.
 - [ ] WHEN stdout is not a TTY or `NO_COLOR` is set to a non-empty value THE SYSTEM SHALL emit no ANSI escape sequence.
-- [ ] WHEN the CLI contract test runs THE SYSTEM SHALL produce exit codes 0, 1, 2, 3 and 4 for the five rows of the §5 exit-code table respectively.
+- [ ] WHEN the CLI contract test runs THE SYSTEM SHALL exit 0 when every rule is satisfied, 1 when a rule is missing, 2 on a usage error, 3 on a config error (`config_not_found`) and 4 when no editor is detected (`no_editors`) (§5 exit-code table).
 - [ ] WHEN a usage error occurs with `--json` THE SYSTEM SHALL write nothing to stdout and exit 2.
 - [ ] WHEN `extensure editors --json` detects installations THE SYSTEM SHALL print `{ "installations": [...] }` and exit 0, and SHALL exit 4 when it detects none.
 
@@ -3616,7 +3708,7 @@ Prove the build on every supported OS and Node line, prove the UNVERIFIED Bun/De
     process.stdout.write(`runtime smoke (${runtime.name}): all checks passed\n`);
   }
   ```
-  The `check` case is deterministic on CI runners: the config names only the JetBrains family, the rule is restricted to `rustrover` with `only`, the fixture IDE is supplied through `EXTENSURE_JETBRAINS_HOMES`, its plugin is a `bundledPlugins` entry (no archive needed), and every per-user root points into the temp dir. `cwd` stays the repository root so every runtime resolves `zod` from the repository's `node_modules`.
+  The `check` case is deterministic on CI runners: the config names only the JetBrains family, the rule is restricted to `rustrover` with `only`, the fixture IDE is supplied through `EXTENSURE_JETBRAINS_HOMES`, its plugin is a `bundledPlugins` entry (no archive needed), and every per-user root points into the temp dir. The absolute system roots of step 13 (`/Applications` on macOS, `/opt` and `/snap` on Linux) are **not** redirected — `smokeEnvironment` can only set env variables, and `jetbrainsSearchRoots` is a library-only field — so the local `node scripts/runtime-smoke.mjs` gate assumes no RustRover under those roots. That holds on every CI runner and on Windows, where both Windows system roots come from `ProgramFiles`/`LOCALAPPDATA` and point into the temp dir. On a macOS or Linux machine that does have RustRover there, `check` reports the real IDE and exits 1: run the smoke in CI or on a host without it rather than editing the script. `cwd` stays the repository root so every runtime resolves `zod` from the repository's `node_modules`.
 - `scripts/check-workflows.ts` — plain-Node TypeScript (type stripping), `node:fs/promises` + `node:path` only, no YAML parser. A private `type WorkflowAssertion = { file: string; description: string; check: (lines: string[], text: string) => boolean }` array; `lines` are the file's lines **trimmed**, so indentation never matters. A missing workflow file fails every assertion naming it. Step 17's assertions (step 18 appends the release ones to the same array):
   - `ci.yml` has a trimmed line `pull_request:` and a trimmed line `branches: [main]`.
   - trimmed lines `os: [ubuntu-latest, macos-latest, windows-latest]` (present at least twice — verify and smoke) and `node: [22, 24, 26]`.
@@ -3638,7 +3730,7 @@ Prove the build on every supported OS and Node line, prove the UNVERIFIED Bun/De
 - `CHANGELOG.md` — `# Changelog`, one paragraph saying entries follow Conventional Commit types grouped as **Breaking**, **Added**, **Fixed**, and that `VERSIONING.md` defines what counts as public; then `## Unreleased` with `### Added` and the bullet `- Initial release: check, install, init and editors commands; library API per docs/surface.md.` Markdown is written in oxfmt's style (`-` bullets, one blank line around headings) so `npm run format:check` passes.
 
 **Done when**
-- [ ] WHEN `node scripts/check-workflows.ts` runs THE SYSTEM SHALL exit 0 only if `ci.yml` runs every §20.1 line except the local-only skip/only grep, with `npm run build` before `npm run verify`, on ubuntu, macOS and Windows for Node 22, 24 and 26, and runs `scripts/runtime-smoke.mjs` under Bun 1.4.5 and Deno 2.9.9.
+- [ ] WHEN `node scripts/check-workflows.ts` runs THE SYSTEM SHALL exit 0 only if `ci.yml` runs `npm ci`, `npm run build`, `npm run verify`, `node dist/cli/index.js --version`, `node scripts/check-surface.ts`, `node scripts/check-docs-examples.ts` and `node scripts/check-workflows.ts` (every §20.1 line except the local-only skip/only grep), with `npm run build` before `npm run verify`, on ubuntu, macOS and Windows for Node 22, 24 and 26, and runs `scripts/runtime-smoke.mjs` under Bun 1.4.5 and Deno 2.9.9.
 - [ ] WHEN `node scripts/runtime-smoke.mjs` runs under Node after `npm run build` THE SYSTEM SHALL exit 0 after `--help` matches `docs/examples/01-help.txt`, `--version` prints the `package.json` version, an unknown flag exits 2, and `check --json` against its temp fixture exits 0 with one JSON document.
 - [ ] WHEN `ci.yml` contains a step running `npm run verify` or `fallow` under Bun or Deno THE SYSTEM SHALL make `scripts/check-workflows.ts` exit 1.
 - [ ] WHEN `npm run verify` runs locally under Node THE SYSTEM SHALL exit 0 including `npm run fallow`.
@@ -3657,7 +3749,7 @@ node scripts/check-surface.ts                   # expect: exit 0
 node scripts/check-docs-examples.ts             # expect: exit 0
 ```
 
-fallow needs no bundle-path exclusion: verified 2026-12-10 on fallow 3.56.0, fallow does not report `blueprints/**` (its discovery ignores the nested workspace). The standalone scripts are not reported as unused files because the emitted `package.json` registers each one as a script (`check:readme`, `check:surface`, `check:docs`, `check:workflows`, `smoke:runtime`), which makes it a fallow entry point. No `package.json` edit is part of this step.
+fallow's bundle-path exclusion is the emitted `.fallowrc.json` (`"ignorePatterns": ["blueprints/**"]`, §19.6), on disk since the workspace copy; its `ignoreExportsUsedInFile: true` keeps exports referenced only inside their own file from failing `npm run verify`. The standalone scripts are not reported as unused files because the emitted `package.json` registers each one as a script (`check:readme`, `check:surface`, `check:docs`, `check:workflows`, `smoke:runtime`), which makes it a fallow entry point. No `package.json` edit is part of this step.
 
 **Checkpoint**
 ```bash
@@ -3779,7 +3871,7 @@ The ignore file is `.gitignore`, emitted in §19.6 and landed by the one-time wo
 | File | Why it is committed | Ignore-file exception line |
 |---|---|---|
 | `package-lock.json` | `npm ci` in CI needs the exact resolved tree | — not matched by any ignore pattern |
-| `package.json`, `tsconfig.json`, `tsconfig.build.json`, `vitest.config.ts`, `.oxlintrc.json`, `.oxfmtrc.json`, `commitlint.config.js`, `.nvmrc`, `.gitattributes` | §19.6 verify-critical config; every gate reads them (`.gitattributes` keeps goldens LF on every checkout) | — not matched by any ignore pattern |
+| `package.json`, `tsconfig.json`, `tsconfig.build.json`, `vitest.config.ts`, `.oxlintrc.json`, `.oxfmtrc.json`, `.fallowrc.json`, `commitlint.config.js`, `.nvmrc`, `.gitattributes` | §19.6 verify-critical config; every gate reads them (`.gitattributes` keeps goldens LF on every checkout) | — not matched by any ignore pattern |
 | `.husky/pre-commit`, `.husky/commit-msg`, `.husky/pre-push` | hooks every clone gets through `npm install` → `prepare` → `husky` | — not matched by any ignore pattern (`.husky/_/` is self-ignored by the `.gitignore` husky writes inside it) |
 | `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json`, `.claude/skills/**`, `.claude/rules/**` | agent workspace (§19) | — not matched by any ignore pattern |
 | `schema.json` | shipped in the npm tarball and referenced by `$schema` in users' configs; regenerated by `npm run build` | — not matched by any ignore pattern |
@@ -4156,6 +4248,7 @@ blueprints/extensure/workspace/
 ├── vitest.config.ts                   # §19.6
 ├── .oxlintrc.json                     # §19.6
 ├── .oxfmtrc.json                      # §19.6
+├── .fallowrc.json                     # §19.6
 ├── commitlint.config.js               # §19.6
 ├── .gitignore                         # §19.6
 ├── .gitattributes                     # §19.6 [ws] * text=auto eol=lf
@@ -4304,7 +4397,7 @@ Both emitted as real files; each has `name` + trigger-phrased `description` fron
 
 | Skill | Emitted at | Triggers on | What it automates |
 |---|---|---|---|
-| `add-editor-adapter` | `workspace/.claude/skills/add-editor-adapter/SKILL.md` | "support another editor", "add an editor family", "add a new adapter" | Implement `EditorAdapter` (`detect`, `listInstalled`, `install`) in `src/editors/<family>/{detect,adapter}.ts`, register in `src/editors/registry.ts`, extend the zod schema's `editors` and `only` enums, add per-OS fixture trees and tests with a fake runner, update `docs/surface.md` if a public type changes; verifies with `npm run test -- test/<family>.test.ts`, `npm run build`, `npm run verify`, `node scripts/check-surface.ts` |
+| `add-editor-adapter` | `workspace/.claude/skills/add-editor-adapter/SKILL.md` | "support another editor", "add an editor family", "add a new adapter" | Implement `EditorAdapter` (`detect`, `listInstalled`, `install`) in `src/editors/<family>/{detect,adapter}.ts`, register in `src/editors/registry.ts`, extend the zod schema's `editors` and `only` enums, generate per-OS fixture trees into per-test temp dirs (never committed) and tests with a fake runner, update `docs/surface.md` if a public type changes; verifies with `npm run test -- test/<family>.test.ts`, `npm run build`, `npm run verify`, `node scripts/check-surface.ts` |
 | `verify-gate` | `workspace/.claude/skills/verify-gate/SKILL.md` | "done", "finished", "ready to commit", before a Checkpoint | `npm run format`, then the current step's Verify block from blueprint.md §9, verbatim; `npm run verify` only from step 17 on (where that block names it); Conventional Commits Checkpoint with hooks enabled; never `--no-verify` outside Bootstrap |
 
 ### 19.5 `.claude/rules/*.md`
@@ -4331,11 +4424,11 @@ Every config a §9 `Verify` command needs is emitted as a real file with complet
 | `.gitignore` (emitted at `workspace/.gitignore`) | `.gitignore` | every Checkpoint (`git add -A`) and Bootstrap's first commit | `node_modules/`, `dist/`, `coverage/`, `*.tgz` — and nothing that matches a committed file (§10 *Files that must be committed*). On disk before the first commit because the workspace copy precedes Bootstrap | n/a — `blueprints/` is deliberately committed; the tool-level excludes are in the files above |
 | `.nvmrc` (emitted at `workspace/.nvmrc`) | `.nvmrc` | §10 Prerequisites; CI (step 17) reads it for the default job | `24`. Reads no env var | n/a — never walks the tree |
 | `.gitattributes` (emitted at `workspace/.gitattributes`) | `.gitattributes` | every byte-exact golden comparison and `oxfmt --check` on Windows checkouts | `* text=auto eol=lf` — every text file, goldens included, is LF in every checkout. Reads no env var | n/a — read by git per path |
-| fallow (no config file — runs through `package.json` scripts) | — | `npm run fallow` / `npm run verify` from step 17 | entry points come from `package.json`: `bin`, `exports`, and the scripts `check:readme`, `check:surface`, `check:docs`, `check:workflows`, `smoke:runtime` that register every standalone script. Reads no env var | not needed — verified 2026-12-10, fallow 3.56.0 reports nothing under blueprints/** |
+| `.fallowrc.json` (emitted at `workspace/.fallowrc.json`) | `.fallowrc.json` | `npm run fallow` / `npm run verify` from step 17 | `$schema` `./node_modules/fallow/schema.json`; `ignoreExportsUsedInFile: true` (an export referenced inside its own file — `ConfigErrorCode`, `SpawnPlan`, `ZipErrorCode`, `InstallAttempt`, `createRunCommand`, … — is not an unused export). Entry points still come from `package.json`: `bin`, `exports`, and the scripts `check:readme`, `check:surface`, `check:docs`, `check:workflows`, `smoke:runtime` that register every standalone script. Both keys verified 2026-12-12 against the installed fallow 3.57.0 `schema.json` (`fallow dead-code` prints `loaded config: …\.fallowrc.json`). Dev dependencies no file imports — `vite` (vitest's peer), `@vitest/coverage-v8` (the configured coverage provider) and `@types/node` (`tsconfig.json` `types`) — are counted as used by fallow's own plugins: `fallow dead-code --format json` on 3.57.0 reports `unused_dev_dependencies: []`. No `ignoreDependencies` entry is emitted, because fallow also reports stale suppressions and an unneeded entry would fail the gate itself. Reads no env var | `"ignorePatterns": ["blueprints/**"]` |
 
 **Not emitted here, authored by steps instead:** test files, fixtures, goldens (`docs/examples/*.txt`, step 1), `scripts/check-readme-examples.ts` (step 1), `scripts/check-surface.ts` (step 3, extended step 9), `scripts/generate-schema.ts` (stub in step 2 because `npm run build` names it; replaced with the real `schema.json` writer in step 9), `test/helpers/fake-context.ts` (step 6), `test/fixtures/home-basic/` (step 8), `scripts/check-docs-examples.ts` (step 16), `scripts/check-workflows.ts` and `scripts/runtime-smoke.mjs` (step 17), workflows (steps 17–18). Each is in its step's *Files touched*.
 
-**fallow and the bundle path.** No fallow config file is emitted (its ignore key was never verified, so no unverified keys ship). fallow analyses the module graph from the entry points it detects in `package.json`. Verified 2026-12-10 on fallow 3.56.0: fallow does not report `blueprints/**` (its discovery ignores the nested workspace), so no bundle-path exclusion is needed for it. fallow does report a standalone script nothing references as an unused file; the emitted `package.json` therefore registers every standalone script as a script — `"check:readme": "node scripts/check-readme-examples.ts"`, `"check:surface": "node scripts/check-surface.ts"`, `"check:docs": "node scripts/check-docs-examples.ts"`, `"check:workflows": "node scripts/check-workflows.ts"`, `"smoke:runtime": "node scripts/runtime-smoke.mjs"` — which makes each one a fallow entry point (fallow tolerates an entry whose file does not exist yet). `Verify` commands keep calling `node scripts/<name>` directly. fallow also reports `SourceKind` (`src/config/schema.ts`) as an unused type export until step 9's `src/index.ts` re-exports it, which is why fallow is outside the step 1–16 gates.
+**fallow and the bundle path.** `.fallowrc.json` is emitted with a literal `"ignorePatterns": ["blueprints/**"]`, so the bundle — including the second `package.json`, `vitest.config.ts` and `commitlint.config.js` under `workspace/` — is excluded from every fallow analysis whatever fallow version `^3.56.0` resolves to. The key is the one fallow's own shipped `schema.json` documents (checked 2026-12-12 on the installed 3.57.0); entries are added to fallow's built-in defaults (`node_modules`, `dist`, `coverage`, …). fallow analyses the module graph from the entry points it detects in `package.json`. fallow does report a standalone script nothing references as an unused file; the emitted `package.json` therefore registers every standalone script as a script — `"check:readme": "node scripts/check-readme-examples.ts"`, `"check:surface": "node scripts/check-surface.ts"`, `"check:docs": "node scripts/check-docs-examples.ts"`, `"check:workflows": "node scripts/check-workflows.ts"`, `"smoke:runtime": "node scripts/runtime-smoke.mjs"` — which makes each one a fallow entry point (fallow tolerates an entry whose file does not exist yet). `Verify` commands keep calling `node scripts/<name>` directly. fallow also reports `SourceKind` (`src/config/schema.ts`) as an unused type export until step 9's `src/index.ts` re-exports it, which is why fallow is outside the step 1–16 gates.
 
 #### Resolution convention matrix
 
@@ -4345,7 +4438,7 @@ Every config a §9 `Verify` command needs is emitted as a real file with complet
 |---|---|---|---|
 | Application source | `npm run typecheck` (`tsc --noEmit`) | `src/**/*.ts` importing `./x.ts` / `../y/z.ts` | `tsconfig.json` — `"allowImportingTsExtensions": true`, `"module": "nodenext"`, `"moduleResolution": "nodenext"`, `"noEmit": true`; `"type": "module"` in `package.json` |
 | Test files | `npm run test` (`vitest run`) | `test/**/*.test.ts` importing `../src/core/check.ts` and `./helpers/zip-writer.ts` | `vitest.config.ts` — no setting needed: Vite's resolver loads `.ts` specifiers natively (that is Vite's own default, not Node's); `tsconfig.json` `include` lists `test`, so the same files type-check under `allowImportingTsExtensions` |
-| Standalone scripts | `node scripts/generate-schema.ts` (inside `npm run build`), `node scripts/check-readme-examples.ts`, `node scripts/check-surface.ts` | `scripts/*.ts` importing `../src/config/schema.ts` (literal `.ts`, which Node's type stripping resolves literally) and `../dist/index.js` (built output) | Node 24 native type stripping (`.nvmrc` `24`) resolves the literal `.ts` path; `tsconfig.json` — `"allowImportingTsExtensions": true` lets the same file type-check, `"erasableSyntaxOnly": true` guarantees only strippable syntax, `"verbatimModuleSyntax": true` keeps `import type` erased exactly as Node erases it; `include` lists `scripts` |
+| Standalone scripts | `node scripts/generate-schema.ts` (inside `npm run build`), `node scripts/check-readme-examples.ts`, `node scripts/check-surface.ts` | `scripts/*.ts` importing `../src/config/schema.ts` (literal `.ts`, which Node's type stripping resolves literally), `../dist/cli/main.js` (built output, step 16) and the package's own name `@arukin/extensure` (step 9 `scripts/check-surface.ts`) | Node 24 native type stripping (`.nvmrc` `24`) resolves the literal `.ts` path; the self-reference resolves through `package.json` `"name": "@arukin/extensure"` + `exports["."].default` → `./dist/index.js` (a variable specifier, so `tsc` never resolves it); `tsconfig.json` — `"allowImportingTsExtensions": true` lets the same file type-check, `"erasableSyntaxOnly": true` guarantees only strippable syntax, `"verbatimModuleSyntax": true` keeps `import type` erased exactly as Node erases it; `include` lists `scripts` |
 | Build / bundle | `npm run build` (`tsc -p tsconfig.build.json`) | `.ts` specifiers in `src/**` | `tsconfig.build.json` — inherits `"rewriteRelativeImportExtensions": true` (rewrites `./x.ts` → `./x.js` in `dist/**/*.js` and `dist/**/*.d.ts`), sets `"noEmit": false`, `"rootDir": "src"`, `"outDir": "dist"`, `"declaration": true`; output then resolves under plain Node, Bun and Deno |
 | Linter | `npm run lint` (`oxlint --deny-warnings`) | `.ts` specifiers | `.oxlintrc.json` — no import-resolution plugin enabled, so oxlint does not resolve specifiers; nothing to configure |
 | Built CLI under other runtimes | CI step 17 (`ci.yml`): `bun scripts/runtime-smoke.mjs` and `deno run -A scripts/runtime-smoke.mjs`, which spawn `dist/cli/index.js` | rewritten `.js` specifiers in `dist/` | produced by the build row above; no runtime-specific config |
@@ -4355,20 +4448,22 @@ Every config a §9 `Verify` command needs is emitted as a real file with complet
 | Shared value | Single source — the file that decides it | Literal value | Every other place it appears | Compared |
 |---|---|---|---|---|
 | Built CLI path | `tsconfig.build.json` — `rootDir` `src` + `outDir` `dist` applied to `src/cli/index.ts` | `dist/cli/index.js` | `package.json` `bin.extensure` (`./dist/cli/index.js`) · `CLAUDE.md` commands + non-negotiable 4 · `AGENTS.md` · `.claude/settings.json` `Bash(node dist/cli/index.js *)` · §9 steps 2, 3, 15, 16, 17, 18 · §20.1 | yes |
-| Library entry | `tsconfig.build.json` applied to `src/index.ts` | `dist/index.js` / `dist/index.d.ts` | `package.json` `main`, `types`, `exports["."]` · `scripts/check-surface.ts` (step 3/9) | yes |
+| Library entry | `tsconfig.build.json` applied to `src/index.ts` | `dist/index.js` / `dist/index.d.ts` | `package.json` `main`, `types`, `exports["."]` · `scripts/check-surface.ts` (step 9 imports `@arukin/extensure` by name, resolving `exports["."].default`; reads `dist/index.d.ts` for types) | yes |
 | Package name | `package.json` `name` | `@arukin/extensure` | `CLAUDE.md` · `AGENTS.md` · README (step 1) · `$schema` path `./node_modules/@arukin/extensure/schema.json` in config docs · release workflow (step 18) | yes |
 | Binary / command name | `package.json` `bin` key | `extensure` | `--help` text and goldens (step 1/2) · `docs/surface.md` Commands · step 18 `npm --prefix "$install_dir" exec --no -- extensure --version` | yes |
 | Schema file | `package.json` `build` script (`node scripts/generate-schema.ts` writes it) | `schema.json` | `package.json` `files` and `exports["./schema.json"]` · `.oxfmtrc.json` `ignorePatterns` · CLAUDE.md non-negotiable 5 | yes |
 | Coverage output | `vitest.config.ts` — `reportsDirectory` `coverage` + `json` reporter | `coverage/coverage-final.json` | `package.json` `fallow:health` script · `.gitignore` `coverage/` · `tsconfig.json`/`vitest.config.ts`/`.oxlintrc.json`/`.oxfmtrc.json` excludes · CLAUDE.md | yes |
 | Test glob | `vitest.config.ts` `test.include` | `test/**/*.test.ts` | `.claude/rules/typescript.md` · CLAUDE.md single-file example `test/config.test.ts` | yes |
-| Bundle path exclusion | §19.6 (this table) | `blueprints` (tsconfig) / `blueprints/**` (glob-based tools) | `tsconfig.json` `exclude` · `vitest.config.ts` `exclude` · `.oxlintrc.json` `ignorePatterns` · `.oxfmtrc.json` `ignorePatterns` · fallow: no exclusion — verified 2026-12-10 on fallow 3.56.0 not to report `blueprints/**` | yes |
+| Bundle path exclusion | §19.6 (this table) | `blueprints` (tsconfig) / `blueprints/**` (glob-based tools) | `tsconfig.json` `exclude` · `vitest.config.ts` `exclude` · `.oxlintrc.json` `ignorePatterns` · `.oxfmtrc.json` `ignorePatterns` · `.fallowrc.json` `ignorePatterns` | yes |
+| Standalone script paths | `package.json` `scripts` (`build`, `check:readme`, `check:surface`, `check:docs`, `check:workflows`, `smoke:runtime`) — registering them there is also what makes each a fallow entry point | `scripts/generate-schema.ts`, `scripts/check-readme-examples.ts`, `scripts/check-surface.ts`, `scripts/check-docs-examples.ts`, `scripts/check-workflows.ts`, `scripts/runtime-smoke.mjs` | §3 tree · CLAUDE.md commands table (`node scripts/<name>`) · `.claude/settings.json` `Bash(node scripts/*)` · §9 Verify blocks (steps 1, 2, 3, 4–9, 16, 17, 18) · §20.1 · `ci.yml` (step 17) · `tasks.json` `verify` arrays and epic Verify blocks · this section's *Not emitted here* paragraph | yes |
+| Build config file name | `tsconfig.build.json` (emitted file) | `tsconfig.build.json` | `package.json` `build` script (`tsc -p tsconfig.build.json`) · CLAUDE.md commands table · `.claude/settings.json` `Bash(npx tsc -p tsconfig.build.json)` · §3 tree · §10 *Files that must be committed* · §20.1 tracked-file list | yes |
 | Node versions | `package.json` `engines.node` / `.nvmrc` | `>=22.12.0` / `24` | §10 Prerequisites · §11 · CI matrix 22/24/26 (step 17) · VERSIONING.md (step 17) | yes |
 | Bun / Deno smoke versions | §11 *Development* rows `bun (CI only)` / `deno (CI only)` | `1.4.5` / `2.9.9` | `ci.yml` `bun-version: 1.4.5` / `deno-version: 2.9.9` (step 17) · `scripts/check-workflows.ts` assertions (step 17) · step 17 Done when · §11 *GitHub Actions* rows · §1 Success metrics · `tasks.json` E3-T5 and epics/03 criterion 1 | yes |
 | Built runner module | `tsconfig.build.json` (`rootDir: src`, `outDir: dist`) applied to `src/cli/main.ts` | `dist/cli/main.js` | step 16 `scripts/check-docs-examples.ts` (computed `import`) · rule 14 · step 2 Version note · §19.6 byte-exact golden-02 row · epics/03 contract table and step-16 text | yes |
 | Golden-02 fixture | step 8 (creates it) | `test/fixtures/home-basic` | §3 tree · golden 02 row below · step 8 library test · step 15 case 8 · step 16 `scripts/check-docs-examples.ts` · rule 14 | yes |
 | Workspace copy command | §10 one-time handoff | `cp -Rn blueprints/extensure/workspace/. . \|\| true` | §19 intro · `.claude/settings.json` `Bash(cp -Rn blueprints/extensure/workspace/. .)` | yes |
 
-The earliest step where both sides of the built-CLI-path contract exist is **step 2** (it creates `src/cli/index.ts`; `package.json` and `tsconfig.build.json` already exist from the workspace copy), so step 2's `Verify` builds and **runs** `node dist/cli/index.js --help` and `--version`. The library-entry contract is first gated at step 9, when `src/index.ts` exists.
+The earliest step where both sides of the built-CLI-path contract exist is **step 2** (it creates `src/cli/index.ts`; `package.json` and `tsconfig.build.json` already exist from the workspace copy), so step 2's `Verify` builds and **runs** `node dist/cli/index.js --help` and `--version`. The library-entry contract is first gated at step 9, when `src/index.ts` exists: `scripts/check-surface.ts` imports `@arukin/extensure` by name, so `exports["."]` is resolved by Node, not bypassed with a file URL.
 
 #### Byte-exact artifact reconciliation
 
@@ -4424,7 +4519,7 @@ Plus these manual gates — the post-build launch checklist — each checked onc
 - [ ] Every file §10's *Files that must be committed* table names is tracked — one path per
       invocation, so a failure is the file's, not the command's: `git ls-files --error-unmatch package.json`,
       then the same for `package-lock.json`, `.gitignore`, `.gitattributes`, `.nvmrc`, `tsconfig.json`, `tsconfig.build.json`,
-      `vitest.config.ts`, `.oxlintrc.json`, `.oxfmtrc.json`, `commitlint.config.js`, `.husky/pre-commit`,
+      `vitest.config.ts`, `.oxlintrc.json`, `.oxfmtrc.json`, `.fallowrc.json`, `commitlint.config.js`, `.husky/pre-commit`,
       `.husky/commit-msg`, `.husky/pre-push`, `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json`, and every
       further path that table lists — each exits 0. The not-ignored companion, per path, asserting the
       code: `status=0; git check-ignore -q package-lock.json || status=$?; test "$status" -eq 1`
