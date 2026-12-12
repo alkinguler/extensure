@@ -373,7 +373,7 @@
       "src/utils/url.ts",
       "test/registry-source.test.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E2-T6",

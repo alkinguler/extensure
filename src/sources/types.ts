@@ -27,7 +27,9 @@ export type SourceRequest = {
 
 export type SourceResolution =
   | { found: true; artifact: InstallArtifact; release: () => Promise<void> }
-  | { found: false; error: string }; // error vocabulary from §5 "Source contracts"
+  // error: machine-readable code from §5 "Source contracts"; detail: stderr diagnostic, always built
+  // from redactUrl(...), never from a raw URL.
+  | { found: false; error: string; detail?: string };
 
 export type Source = {
   kind: SourceKind;
