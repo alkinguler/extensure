@@ -1,9 +1,23 @@
 import { readFile } from "node:fs/promises";
+import os from "node:os";
 import { parseArgs } from "node:util";
 
 import { ConfigError, EnvironmentError, UsageError } from "../config/errors.ts";
+import { runCommand } from "../utils/exec.ts";
+import { toSupportedPlatform } from "../utils/platform.ts";
+import type { RuntimeContext } from "../utils/platform.ts";
+import { runCheckCommand } from "./commands/check.ts";
+import { runEditorsCommand } from "./commands/editors.ts";
+import { renderJson } from "./output.ts";
 
-export type CliIo = { stdout: (text: string) => void; stderr: (text: string) => void };
+export type CliIo = {
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+  /** Absent means false: no color. */
+  stdoutIsTty?: boolean;
+};
+
+type OutputState = { json: boolean };
 
 type OptionSpec = { type: "string" | "boolean"; short?: string };
 type OptionTable = Record<string, OptionSpec>;
@@ -151,18 +165,19 @@ async function readPackageVersion(): Promise<string> {
   return manifest.version;
 }
 
-export function reportError(error: unknown, io: CliIo): number {
+// The single error → exit-code mapping. A usage error never writes to stdout, even with --json;
+// config (3) and environment (4) errors add the §5 JSON error envelope on stdout under --json.
+export function reportError(error: unknown, io: CliIo, json = false): number {
   if (error instanceof UsageError) {
     io.stderr(`extensure: ${error.message}\nRun 'extensure --help' for usage.\n`);
     return 2;
   }
-  if (error instanceof ConfigError) {
+  if (error instanceof ConfigError || error instanceof EnvironmentError) {
     io.stderr(`extensure: ${error.message}\n`);
-    return 3;
-  }
-  if (error instanceof EnvironmentError) {
-    io.stderr(`extensure: ${error.message}\n`);
-    return 4;
+    if (json) {
+      io.stdout(renderJson({ ok: false, error: { code: error.code, message: error.message } }));
+    }
+    return error instanceof ConfigError ? 3 : 4;
   }
   const message = error instanceof Error ? error.message : String(error);
   io.stderr(`extensure: internal error: ${message}\n`);
@@ -181,7 +196,12 @@ async function writeHelpOrVersion(values: ParsedTokens["values"], io: CliIo): Pr
   return false;
 }
 
-async function runMain(argv: string[], io: CliIo): Promise<number> {
+async function runMain(
+  argv: string[],
+  io: CliIo,
+  context: RuntimeContext,
+  outputState: OutputState,
+): Promise<number> {
   if (argv.length === 0) {
     io.stdout(HELP_TEXT);
     return 0;
@@ -207,6 +227,15 @@ async function runMain(argv: string[], io: CliIo): Promise<number> {
     throw new UsageError(`unexpected argument '${positionals[0]}'`);
   }
   if (await writeHelpOrVersion(values, io)) return 0;
+  const json = values.json === true;
+  outputState.json = json;
+  if (command === "check") {
+    const configPath = typeof values.config === "string" ? values.config : undefined;
+    return runCheckCommand({ configPath, offline: values.offline === true, json }, io, context);
+  }
+  if (command === "editors") {
+    return runEditorsCommand({ json }, io, context);
+  }
   if (command === "init" && typeof values.editors === "string") {
     for (const item of values.editors.split(",")) {
       if (!allowedEditorFamilies.has(item)) {
@@ -218,10 +247,33 @@ async function runMain(argv: string[], io: CliIo): Promise<number> {
   return 1;
 }
 
-export async function main(argv: string[], io: CliIo): Promise<number> {
+function completeContext(context: Partial<RuntimeContext>): RuntimeContext {
+  return {
+    cwd: context.cwd ?? process.cwd(),
+    env: context.env ?? process.env,
+    platform: context.platform ?? toSupportedPlatform(process.platform),
+    homeDir: context.homeDir ?? os.homedir(),
+    runCommand: context.runCommand ?? runCommand,
+    fetch: context.fetch ?? ((...fetchArguments) => globalThis.fetch(...fetchArguments)),
+    ...(context.jetbrainsSearchRoots === undefined
+      ? {}
+      : { jetbrainsSearchRoots: context.jetbrainsSearchRoots }),
+  };
+}
+
+export async function runCli(
+  argv: string[],
+  io: CliIo,
+  context: Partial<RuntimeContext>,
+): Promise<number> {
+  const outputState: OutputState = { json: false };
   try {
-    return await runMain(argv, io);
+    return await runMain(argv, io, completeContext(context), outputState);
   } catch (error) {
-    return reportError(error, io);
+    return reportError(error, io, outputState.json);
   }
+}
+
+export async function main(argv: string[], io: CliIo): Promise<number> {
+  return runCli(argv, { ...io, stdoutIsTty: io.stdoutIsTty ?? process.stdout.isTTY === true }, {});
 }

@@ -510,7 +510,7 @@
       "src/cli/main.ts",
       "test/cli-contract.test.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E3-T4",
