@@ -342,7 +342,7 @@
       "src/editors/jetbrains/plugins.ts",
       "test/folder-source.test.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E2-T5",

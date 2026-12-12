@@ -1,9 +1,36 @@
 import type { SourceKind } from "../config/schema.ts";
+import type { EditorInstallation } from "../editors/types.ts";
+import type { RuntimeContext } from "../utils/platform.ts";
 
-export type InstallArtifact = {
-  source: SourceKind;
-  kind: "delegated" | "file";
+export type InstallArtifact =
+  | { source: SourceKind; kind: "delegated"; ruleId: string; version?: string }
+  | { source: SourceKind; kind: "file"; ruleId: string; filePath: string; version?: string };
+
+export type VersionPolicy = {
+  compare: (leftVersion: string, rightVersion: string) => number;
+  satisfiesMinVersion: (installedVersion: string, minVersion: string | undefined) => boolean;
+};
+
+export type ResolvedSourceConfig = {
+  registry: { vscode?: string; jetbrains?: string };
+  folderPath?: string; // absolute; the install engine (step 12) resolves config.folder against the config file's directory (§4)
+};
+
+export type SourceRequest = {
   ruleId: string;
-  filePath?: string;
-  version?: string;
+  minVersion?: string;
+  installation: EditorInstallation;
+  config: ResolvedSourceConfig;
+  versionPolicy: VersionPolicy;
+  context: RuntimeContext;
+};
+
+export type SourceResolution =
+  | { found: true; artifact: InstallArtifact; release: () => Promise<void> }
+  | { found: false; error: string }; // error vocabulary from §5 "Source contracts"
+
+export type Source = {
+  kind: SourceKind;
+  isConfigured: (family: EditorInstallation["family"], config: ResolvedSourceConfig) => boolean;
+  resolve: (request: SourceRequest) => Promise<SourceResolution>;
 };
