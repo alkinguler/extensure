@@ -1,0 +1,81 @@
+{
+  "name": "@arukin/extensure",
+  "version": "0.1.0",
+  "description": "Check that every developer and coding agent on a team has the agreed editor extensions, and install what is missing from the marketplace, a custom registry, or a local folder.",
+  "keywords": [
+    "vscode",
+    "jetbrains",
+    "extensions",
+    "plugins",
+    "developer-experience",
+    "cli",
+    "offline"
+  ],
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "extensure": "./dist/cli/index.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./schema.json": "./schema.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "schema.json"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/generate-schema.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "fallow": "fallow dead-code && fallow dupes",
+    "fallow:health": "vitest run --coverage && fallow health --coverage coverage/coverage-final.json",
+    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run fallow",
+    "check:readme": "node scripts/check-readme-examples.ts",
+    "check:surface": "node scripts/check-surface.ts",
+    "check:docs": "node scripts/check-docs-examples.ts",
+    "check:workflows": "node scripts/check-workflows.ts",
+    "smoke:runtime": "node scripts/runtime-smoke.mjs",
+    "prepare": "husky",
+    "prepack": "npm run build"
+  },
+  "lint-staged": {
+    "*.{ts,js,mjs}": [
+      "oxlint --fix",
+      "oxfmt --no-error-on-unmatched-pattern"
+    ],
+    "*.{json,md,yml,yaml}": [
+      "oxfmt --no-error-on-unmatched-pattern"
+    ]
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@types/node": "^22.20.7",
+    "@vitest/coverage-v8": "5.1.2",
+    "fallow": "^3.56.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "^1.97.0",
+    "typescript": "6.0.3",
+    "vite": "^8.4.2",
+    "vitest": "5.1.2"
+  }
+}
