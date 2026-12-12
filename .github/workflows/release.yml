@@ -1,0 +1,28 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build
+      - run: npm run verify
+      - run: node scripts/check-surface.ts
+      - run: node scripts/check-docs-examples.ts
+      - name: tag matches package.json version
+        shell: bash
+        run: test "v$(npm pkg get version | tr -d '"')" = "$GITHUB_REF_NAME"
+      - run: npm publish --provenance --access public

@@ -10,6 +10,18 @@ type WorkflowText = { lines: string[]; text: string } | undefined;
 type AssertionRun = { failures: string[]; exitCode: number };
 
 const CI_WORKFLOW = ".github/workflows/ci.yml";
+const RELEASE_WORKFLOW = ".github/workflows/release.yml";
+
+const requiredReleaseLines = [
+  'tags: ["v*"]',
+  "id-token: write",
+  "contents: read",
+  "registry-url: https://registry.npmjs.org",
+  "- run: npm ci",
+  "- run: npm run build",
+  "- run: npm run verify",
+  "- run: npm publish --provenance --access public",
+];
 const FALLOW_UNDER_NODE_ONLY = "fallow runs under Node only (no bun or deno verify/fallow step)";
 
 const requiredCiRunLines = [
@@ -95,6 +107,37 @@ const assertions: WorkflowAssertion[] = [
       lines.includes("changelog:") &&
       text.includes("grep -qx 'docs/surface.md'") &&
       text.includes("grep -qx 'CHANGELOG.md'"),
+  },
+  // Step 18: the tag-triggered release workflow.
+  ...requiredReleaseLines.map((releaseLine): WorkflowAssertion => ({
+    file: RELEASE_WORKFLOW,
+    description: `has the line '${releaseLine}'`,
+    check: (lines) => lines.includes(releaseLine),
+  })),
+  {
+    file: RELEASE_WORKFLOW,
+    description: "'- run: npm run build' comes before '- run: npm run verify'",
+    check: (lines) => {
+      const buildIndex = lines.indexOf("- run: npm run build");
+      const verifyIndex = lines.indexOf("- run: npm run verify");
+      return buildIndex !== -1 && verifyIndex !== -1 && buildIndex < verifyIndex;
+    },
+  },
+  {
+    file: RELEASE_WORKFLOW,
+    description: "exactly one line publishes, and it is the provenance one",
+    check: (lines) => {
+      const publishLines = lines.filter((line) => line.includes("npm publish"));
+      return (
+        publishLines.length === 1 &&
+        publishLines[0] === "- run: npm publish --provenance --access public"
+      );
+    },
+  },
+  {
+    file: RELEASE_WORKFLOW,
+    description: "publishes through trusted publishing only (no NPM_TOKEN, no secrets.)",
+    check: (_lines, text) => !text.includes("NPM_TOKEN") && !text.includes("secrets."),
   },
 ];
 

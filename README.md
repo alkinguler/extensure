@@ -145,3 +145,55 @@ extensure --bogus
 extensure: unknown option '--bogus'
 Run 'extensure --help' for usage.
 ```
+
+## Install
+
+Run it without installing: `npx @arukin/extensure`, `bunx @arukin/extensure` or
+`deno run -A npm:@arukin/extensure`. Node is the primary runtime (`>=22.12.0`); Bun and Deno are
+smoke-tested in CI. To pin it for a team, add `@arukin/extensure` as a dev dependency and call
+`extensure check` from a script or a CI job. The same package is an importable library; its exports
+are listed in `docs/surface.md`.
+
+## Sources
+
+`install` tries the sources listed in the config's `sources` array, in order, and stops at the first
+one that installs the extension. The default order is `marketplace`, then `registry`, then `folder`.
+`--offline` skips `marketplace` and `registry` and tries only `folder`. `--dry-run` reports which
+source each missing or outdated extension would come from and downloads, spawns and installs nothing.
+
+For the VS Code family, a marketplace install is delegated to the editor's own CLI
+(`<cli> --install-extension <id> --force`): the editor downloads the extension, and extensure never
+downloads from the Microsoft Marketplace itself. For JetBrains IDEs, the marketplace source downloads
+from the public JetBrains plugin repository for the IDE's exact build.
+
+## Restricted networks
+
+On a network that cannot reach the public marketplaces, point `registry` at an internal mirror.
+`registry.vscode` is the base URL of an Open VSX–compatible API; `registry.jetbrains` is the full URL
+of a custom plugin repository's `updatePlugins.xml`. Plain `http:` registry URLs are accepted as the
+team's explicit choice for internal mirrors. Requests are anonymous, and diagnostics never print a
+URL's credentials or query string. With no network at all, set `folder` to a directory of `.vsix`,
+`.zip` and `.jar` files, relative to the config file.
+
+## JetBrains
+
+extensure finds JetBrains IDEs in their standard install locations, including Toolbox installs and
+Android Studio. Set `EXTENSURE_JETBRAINS_HOMES` (path-delimiter separated) to add IDE roots it would
+not find on its own. A plugin install takes effect after the IDE restarts; it is reported as
+`installed, restart required` and still exits 0.
+
+## Exit codes
+
+- `0` — success: every rule is satisfied, every install succeeded (a JetBrains restart still counts),
+  or a dry run finished.
+- `1` — an expected failure: an extension is missing or outdated, an install failed, or `init`
+  refused to overwrite an existing config.
+- `2` — a usage error: an unknown command or option, or a bad option value.
+- `3` — a config error: the config was not found, is not valid JSON, or breaks the schema (the
+  message names the JSON path).
+- `4` — no supported editor installation was detected.
+
+## Versioning
+
+What counts as public, how versions are bumped and how deprecations work are defined in
+[`VERSIONING.md`](VERSIONING.md). Changes are recorded in [`CHANGELOG.md`](CHANGELOG.md).
