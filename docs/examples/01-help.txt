@@ -1,0 +1,38 @@
+extensure - check and install the editor extensions your team agreed on
+
+Usage:
+  extensure <command> [options]
+
+Commands:
+  check      Report missing or outdated extensions
+  install    Install missing or outdated extensions
+  init       Write extensure.config.json from the installed extensions
+  editors    List detected editor installations
+
+Options for check:
+  --config <path>    Use this config file instead of searching for one
+  --json             Print one JSON document on stdout
+  --offline          Never use the marketplace or registry sources
+
+Options for install:
+  --config <path>    Use this config file instead of searching for one
+  --json             Print one JSON document on stdout
+  --offline          Never use the marketplace or registry sources
+  --dry-run          Report what would be installed and change nothing
+
+Options for init:
+  --editors <list>   Comma-separated families: vscode,jetbrains
+  --force            Overwrite an existing extensure.config.json
+
+Options for editors:
+  --json             Print one JSON document on stdout
+
+Global options:
+  -h, --help         Show this help
+  -v, --version      Print the version
+
+Config lookup: --config <path>, then EXTENSURE_CONFIG, then the nearest
+extensure.config.json found searching upward from the current directory.
+
+Exit codes: 0 success, 1 missing, outdated or failed, 2 usage error,
+3 config error, 4 no supported editor installation found.

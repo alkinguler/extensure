@@ -1,0 +1,2 @@
+extensure: unknown option '--bogus'
+Run 'extensure --help' for usage.

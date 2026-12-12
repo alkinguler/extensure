@@ -1,0 +1,52 @@
+{
+  "configPath": "extensure.config.json",
+  "installations": [
+    {
+      "family": "vscode",
+      "kind": "vscode",
+      "name": "Visual Studio Code",
+      "version": "1.99.0",
+      "cliPath": "/usr/bin/code"
+    }
+  ],
+  "results": [
+    {
+      "ruleId": "oxc.oxc-vscode",
+      "installation": {
+        "family": "vscode",
+        "kind": "vscode",
+        "name": "Visual Studio Code",
+        "version": "1.99.0",
+        "cliPath": "/usr/bin/code"
+      },
+      "status": "outdated",
+      "installedVersion": "0.9.0",
+      "reason": "below-min-version"
+    },
+    {
+      "ruleId": "esbenp.prettier-vscode",
+      "installation": {
+        "family": "vscode",
+        "kind": "vscode",
+        "name": "Visual Studio Code",
+        "version": "1.99.0",
+        "cliPath": "/usr/bin/code"
+      },
+      "status": "missing",
+      "reason": "not-installed"
+    },
+    {
+      "ruleId": "dbaeumer.vscode-eslint",
+      "installation": {
+        "family": "vscode",
+        "kind": "vscode",
+        "name": "Visual Studio Code",
+        "version": "1.99.0",
+        "cliPath": "/usr/bin/code"
+      },
+      "status": "skipped",
+      "reason": "excluded-by-only"
+    }
+  ],
+  "ok": false
+}
