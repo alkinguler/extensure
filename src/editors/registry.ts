@@ -1,3 +1,4 @@
+import { jetbrainsAdapter } from "./jetbrains/adapter.ts";
 import type { EditorAdapter, EditorFamily } from "./types.ts";
 import { vscodeAdapter } from "./vscode/adapter.ts";
 
@@ -20,4 +21,7 @@ export function createAdapterRegistry(adapters: EditorAdapter[]): AdapterRegistr
   };
 }
 
-export const defaultRegistry: AdapterRegistry = createAdapterRegistry([vscodeAdapter]);
+export const defaultRegistry: AdapterRegistry = createAdapterRegistry([
+  vscodeAdapter,
+  jetbrainsAdapter,
+]);
