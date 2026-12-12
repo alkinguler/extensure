@@ -126,10 +126,58 @@ for (const row of commandRows ?? []) {
   compareNames(`flags of ${row.name}`, declaredFlags, helpFlags, "--help", failures);
 }
 
+// Import the library by its own package name, so Node resolves it through package.json
+// `exports["."]` exactly as a consumer's `import "@arukin/extensure"` does. The specifier is a
+// variable so `npm run typecheck` never needs dist/ to exist.
+const packageName = "@arukin/extensure";
+let runtimeExportNames: string[] = [];
+try {
+  const libraryModule: Record<string, unknown> = await import(packageName);
+  runtimeExportNames = Object.keys(libraryModule);
+} catch {
+  exitWithSetupError(
+    "cannot import @arukin/extensure through package.json exports (run npm run build first)",
+  );
+}
+compareNames(
+  "value export",
+  (valueRows ?? []).map((row) => row.name),
+  runtimeExportNames,
+  "dist/index.js",
+  failures,
+);
+
+let declarationText = "";
+try {
+  declarationText = await readFile("dist/index.d.ts", "utf8");
+} catch {
+  exitWithSetupError("cannot read dist/index.d.ts (run npm run build first)");
+}
+const typeExportNames = [...declarationText.matchAll(/^export type \{([^}]*)\}/gm)].flatMap(
+  (exportMatch) =>
+    (exportMatch[1] ?? "")
+      .split(",")
+      .map(
+        (specifier) =>
+          specifier
+            .trim()
+            .split(/\s+as\s+/)
+            .pop() ?? "",
+      )
+      .filter((exportName) => exportName !== ""),
+);
+compareNames(
+  "type export",
+  (typeRows ?? []).map((row) => row.name),
+  typeExportNames,
+  "dist/index.d.ts",
+  failures,
+);
+
 for (const failure of failures) process.stderr.write(`check-surface: ${failure}\n`);
 if (failures.length === 0) {
   process.stdout.write(
-    `check-surface: ${declaredCommands.length} commands match --help; value and type rows declared (frozen at step 9)\n`,
+    "check-surface: commands, value exports and type exports match (surface frozen at step 9)\n",
   );
 }
 process.exitCode = failures.length === 0 ? 0 : 1;

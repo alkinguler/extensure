@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "marketplace",
+          "registry",
+          "folder"
+        ]
+      }
+    },
+    "registry": {
+      "type": "object",
+      "properties": {
+        "vscode": {
+          "type": "string",
+          "format": "uri"
+        },
+        "jetbrains": {
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "additionalProperties": false
+    },
+    "folder": {
+      "type": "string",
+      "minLength": 1
+    },
+    "editors": {
+      "type": "object",
+      "properties": {
+        "vscode": {
+          "type": "object",
+          "properties": {
+            "required": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minVersion": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "only": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "vscode",
+                        "vscode-insiders",
+                        "cursor",
+                        "vscodium",
+                        "windsurf"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "required"
+          ],
+          "additionalProperties": false
+        },
+        "jetbrains": {
+          "type": "object",
+          "properties": {
+            "required": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minVersion": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "only": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "intellij",
+                        "webstorm",
+                        "pycharm",
+                        "phpstorm",
+                        "goland",
+                        "rubymine",
+                        "clion",
+                        "rider",
+                        "datagrip",
+                        "rustrover",
+                        "android-studio"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "required"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "editors"
+  ],
+  "additionalProperties": false
+}

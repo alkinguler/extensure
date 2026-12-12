@@ -311,7 +311,7 @@
       "scripts/generate-schema.ts",
       "schema.json"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E2-T4",

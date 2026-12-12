@@ -1,0 +1,10 @@
+export { check, detectEditors } from "./core/check.ts";
+export { install } from "./core/install.ts";
+export { loadConfig } from "./config/load.ts";
+export { configSchema, defineConfig } from "./config/schema.ts";
+export { ConfigError, EnvironmentError, UsageError } from "./config/errors.ts";
+export type { CheckOptions, CheckReport, RuleResult } from "./core/check.ts";
+export type { InstallOptions, InstallReport } from "./core/install.ts";
+export type { ExtensureConfig, SourceKind } from "./config/schema.ts";
+export type { EditorInstallation } from "./editors/types.ts";
+export type { RuntimeContext } from "./utils/platform.ts";
