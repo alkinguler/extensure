@@ -472,7 +472,7 @@
       "src/sources/marketplace.ts",
       "test/jetbrains-install.test.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E3-T3",
