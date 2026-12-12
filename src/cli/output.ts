@@ -1,5 +1,6 @@
 import type { CheckReport, RuleResult } from "../core/check.ts";
-import type { EditorInstallation } from "../editors/types.ts";
+import type { InstallReport } from "../core/install.ts";
+import type { EditorInstallation, InstallOutcome } from "../editors/types.ts";
 import { redactUrl } from "../utils/url.ts";
 
 export type RenderOptions = { color: boolean };
@@ -19,6 +20,9 @@ const STATUS_COLORS: Readonly<Record<string, string>> = {
 };
 
 const STATUS_COLUMN_WIDTH = 9;
+const INSTALL_STATUS_COLUMN_WIDTH = 11;
+const RESTART_REQUIRED_TEXT = "installed, restart required";
+const urlPattern = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"]+/gi;
 
 export function renderJson(document: unknown): string {
   return `${JSON.stringify(document, null, 2)}\n`;
@@ -31,11 +35,16 @@ export function useColor(
   return io.stdoutIsTty === true && !env.NO_COLOR;
 }
 
-function renderStatus(status: string, options: RenderOptions): string {
-  const padding = " ".repeat(Math.max(1, STATUS_COLUMN_WIDTH - status.length));
+function renderStatus(
+  status: string,
+  options: RenderOptions,
+  columnWidth = STATUS_COLUMN_WIDTH,
+  label = status,
+): string {
+  const padding = " ".repeat(Math.max(1, columnWidth - label.length));
   const colorCode = STATUS_COLORS[status];
   const word =
-    options.color && colorCode !== undefined ? `${colorCode}${status}${ANSI_RESET}` : status;
+    options.color && colorCode !== undefined ? `${colorCode}${label}${ANSI_RESET}` : label;
   return `${word}${padding}`;
 }
 
@@ -56,6 +65,39 @@ export function renderCheckHuman(report: CheckReport, options: RenderOptions): s
     `${countOf("ok")} ok, ${countOf("missing")} missing, ${countOf("outdated")} outdated, ${countOf("skipped")} skipped`,
   ];
   return `${lines.join("\n")}\n`;
+}
+
+function renderOutcomeLine(outcome: InstallOutcome, options: RenderOptions): string {
+  const label =
+    outcome.status === "installed" && outcome.restartRequired
+      ? RESTART_REQUIRED_TEXT
+      : outcome.status;
+  const statusPart = renderStatus(outcome.status, options, INSTALL_STATUS_COLUMN_WIDTH, label);
+  const { installation } = outcome;
+  const viaPart = outcome.source === null ? "" : ` via ${outcome.source}`;
+  return `${statusPart}${outcome.ruleId} — ${installation.name} ${installation.version}${viaPart}`;
+}
+
+export function renderInstallHuman(report: InstallReport, options: RenderOptions): string {
+  const lines = [
+    `Config: ${report.configPath}`,
+    ...report.outcomes.map((outcome) => renderOutcomeLine(outcome, options)),
+  ];
+  if (report.dryRun) lines.push("Dry run: nothing was downloaded or installed.");
+  return `${lines.join("\n")}\n`;
+}
+
+// One stderr line per failed attempt; any URL in it is redacted.
+export function renderInstallDiagnostics(report: InstallReport): string {
+  const lines: string[] = [];
+  for (const outcome of report.outcomes) {
+    for (const attempt of outcome.attempts) {
+      if (attempt.error === undefined) continue;
+      const line = `extensure: ${outcome.ruleId}: ${attempt.source}: ${attempt.error}`;
+      lines.push(line.replace(urlPattern, (url) => renderDiagnosticUrl(url)));
+    }
+  }
+  return lines.map((line) => `${line}\n`).join("");
 }
 
 export function renderEditorsHuman(installations: EditorInstallation[]): string {

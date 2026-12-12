@@ -3,11 +3,14 @@ import os from "node:os";
 import { parseArgs } from "node:util";
 
 import { ConfigError, EnvironmentError, UsageError } from "../config/errors.ts";
+import type { EditorFamily } from "../editors/types.ts";
 import { runCommand } from "../utils/exec.ts";
 import { toSupportedPlatform } from "../utils/platform.ts";
 import type { RuntimeContext } from "../utils/platform.ts";
 import { runCheckCommand } from "./commands/check.ts";
 import { runEditorsCommand } from "./commands/editors.ts";
+import { runInitCommand } from "./commands/init.ts";
+import { runInstallCommand } from "./commands/install.ts";
 import { renderJson } from "./output.ts";
 
 export type CliIo = {
@@ -92,7 +95,23 @@ const commandOptions: Record<CommandName, OptionTable> = {
   },
 };
 
-const allowedEditorFamilies = new Set(["vscode", "jetbrains"]);
+const allowedEditorFamilies: ReadonlySet<string> = new Set<EditorFamily>(["vscode", "jetbrains"]);
+
+function isEditorFamily(name: string): name is EditorFamily {
+  return allowedEditorFamilies.has(name);
+}
+
+function parseEditorFamilies(value: string | boolean | undefined): EditorFamily[] | undefined {
+  if (typeof value !== "string") return undefined;
+  const families: EditorFamily[] = [];
+  for (const item of value.split(",")) {
+    if (!isEditorFamily(item)) {
+      throw new UsageError(`invalid value for --editors: '${item}'`);
+    }
+    if (!families.includes(item)) families.push(item);
+  }
+  return families;
+}
 
 function isCommandName(name: string): name is CommandName {
   return Object.hasOwn(commandOptions, name);
@@ -227,24 +246,23 @@ async function runMain(
     throw new UsageError(`unexpected argument '${positionals[0]}'`);
   }
   if (await writeHelpOrVersion(values, io)) return 0;
+  // Flag values are validated before any detection or file access, so a bad value is always exit 2.
+  const editorFamilies = parseEditorFamilies(command === "init" ? values.editors : undefined);
   const json = values.json === true;
   outputState.json = json;
+  const configPath = typeof values.config === "string" ? values.config : undefined;
+  const offline = values.offline === true;
   if (command === "check") {
-    const configPath = typeof values.config === "string" ? values.config : undefined;
-    return runCheckCommand({ configPath, offline: values.offline === true, json }, io, context);
+    return runCheckCommand({ configPath, offline, json }, io, context);
   }
-  if (command === "editors") {
-    return runEditorsCommand({ json }, io, context);
+  if (command === "install") {
+    const dryRun = values["dry-run"] === true;
+    return runInstallCommand({ configPath, offline, dryRun, json }, io, context);
   }
-  if (command === "init" && typeof values.editors === "string") {
-    for (const item of values.editors.split(",")) {
-      if (!allowedEditorFamilies.has(item)) {
-        throw new UsageError(`invalid value for --editors: '${item}'`);
-      }
-    }
+  if (command === "init") {
+    return runInitCommand({ editors: editorFamilies, force: values.force === true }, io, context);
   }
-  io.stderr(`extensure: '${command}' is not available yet\n`);
-  return 1;
+  return runEditorsCommand({ json }, io, context);
 }
 
 function completeContext(context: Partial<RuntimeContext>): RuntimeContext {

@@ -549,7 +549,7 @@
       "test/cli-commands.test.ts",
       "scripts/check-docs-examples.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E3-T5",
