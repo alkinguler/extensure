@@ -176,8 +176,6 @@ compareNames(
 
 for (const failure of failures) process.stderr.write(`check-surface: ${failure}\n`);
 if (failures.length === 0) {
-  process.stdout.write(
-    "check-surface: commands, value exports and type exports match (surface frozen at step 9)\n",
-  );
+  process.stdout.write("check-surface: commands, value exports and type exports match\n");
 }
 process.exitCode = failures.length === 0 ? 0 : 1;

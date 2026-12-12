@@ -1,6 +1,5 @@
 {
   "ignorePatterns": [
-    "blueprints/**",
     "dist/**",
     "coverage/**",
     "bun.lock",

@@ -13,5 +13,5 @@
     "types": ["bun"]
   },
   "include": ["src", "test", "scripts"],
-  "exclude": ["node_modules", "dist", "coverage", "blueprints"]
+  "exclude": ["node_modules", "dist", "coverage"]
 }

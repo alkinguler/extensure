@@ -4,7 +4,7 @@ CLI and importable library (`@arukin/extensure`, binary `extensure`) that checks
 
 ## Commands
 
-Run every command from the project root (the directory holding `package.json`), never from inside `blueprints/`.
+Run every command from the project root (the directory holding `package.json`).
 
 | Task | Command |
 |---|---|
@@ -21,7 +21,7 @@ Run every command from the project root (the directory holding `package.json`), 
 | Scripted checks | `bun run check:readme` · `check:surface` · `check:docs` · `check:workflows` · `smoke:runtime` (each runs `bun scripts/<name>`; every script also runs under `node`) |
 | Pack | `npm pack --pack-destination <dir>` (runs `prepack` → `bun run build`, so Bun must be on PATH) |
 
-**Gate:** a change is done only when the `verify-gate` skill's Verify block passes: `bun run build`, `bun run verify` (format:check → lint → typecheck → test → fallow), the scripted checks, and `node scripts/runtime-smoke.mjs` so Node keeps working. The Verify blocks in `blueprints/extensure/` predate the Bun migration and are the historical record.
+**Gate:** a change is done only when the `verify-gate` skill's Verify block passes: `bun run build`, `bun run verify` (format:check → lint → typecheck → test → fallow), the scripted checks, and `node scripts/runtime-smoke.mjs` so Node keeps working.
 
 Bun is the primary runtime and the toolchain: CI pins Bun `1.4.5`; the published floors are `engines.bun` and `engines.node` in `package.json`. `.nvmrc` (`24`) pins the Node used for the secondary-runtime smoke. Dependency versions live in `bun.lock` — read it, never guess one. `npm` is used only to publish, from `.github/workflows/release.yml`.
 
@@ -104,9 +104,7 @@ Deferred conventions — read the matching file before editing that area:
 | `.claude/rules/typescript.md` | `src/**/*.ts`, `test/**/*.ts`, `scripts/**/*.ts` |
 | `.claude/rules/cli-output.md` | `src/cli/**` |
 
-Skills: `.claude/skills/add-editor-adapter/SKILL.md` (adding an editor family), `.claude/skills/verify-gate/SKILL.md` (running the current step's Verify block before marking work done).
-
-Build order and acceptance criteria: `blueprints/extensure/tasks.json` and `blueprints/extensure/epics/`.
+Skills: `.claude/skills/add-editor-adapter/SKILL.md` (adding an editor family), `.claude/skills/verify-gate/SKILL.md` (running the Verify block before marking work done).
 
 ## Non-negotiable
 

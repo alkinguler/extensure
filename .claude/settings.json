@@ -56,7 +56,6 @@
       "Bash(git show *)",
       "Bash(git ls-files *)",
       "Bash(git check-ignore *)",
-      "Bash(cp -Rn blueprints/extensure/workspace/. .)",
       "Bash(set -e)",
       "Bash(test *)",
       "Bash(mktemp -d)",

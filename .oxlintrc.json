@@ -3,5 +3,5 @@
   "categories": {
     "correctness": "error"
   },
-  "ignorePatterns": ["blueprints/**", "dist/**", "coverage/**"]
+  "ignorePatterns": ["dist/**", "coverage/**"]
 }

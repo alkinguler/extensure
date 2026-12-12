@@ -18,8 +18,6 @@ description: Run the full Bun gate (`bun run build && bun run verify` plus the s
 3. If a command fails, fix the code — never loosen a config, delete a test, or skip a hook.
 4. Commit with a Conventional Commits message (lowercase subject); the pre-commit hook runs lint-staged and commit-msg runs commitlint.
 
-The 18 build steps in `blueprints/extensure/blueprint.md` §9 are complete. Their Verify blocks predate the Bun migration and use `npm`/`node`; they are the historical record, not the current gate.
-
 ## Verify
 
 ```bash
@@ -38,4 +36,3 @@ node scripts/runtime-smoke.mjs             # expect: exit 0 — Node stays suppo
 
 - Do not use `git commit --no-verify`.
 - Do not treat "exits non-zero" as a pass; assert the specific exit code.
-- Do not run gates from inside `blueprints/`.

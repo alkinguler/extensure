@@ -1,11 +1,10 @@
 # Public surface — @arukin/extensure
 
-Declared at step 3, frozen at step 9. `scripts/check-surface.ts` enforces this file. From step 3 it
-checks the Commands rows against the built CLI's `--help`. From step 9 it also checks the Value
-exports rows against the runtime exports of `dist/index.js` and the Type exports rows against the
-`export type` declarations in `dist/index.d.ts`. `src/index.ts` is the only barrel and re-exports
-every row. The Module column names the file that defines the export. After step 9, this file changes
-only through the policy in `VERSIONING.md`.
+`scripts/check-surface.ts` enforces this file. It checks the Commands rows against the built CLI's
+`--help`, the Value exports rows against the runtime exports of `dist/index.js` and the Type exports
+rows against the `export type` declarations in `dist/index.d.ts`. `src/index.ts` is the only barrel
+and re-exports every row. The Module column names the file that defines the export. This file
+changes only through the policy in `VERSIONING.md`.
 
 ## Value exports
 
