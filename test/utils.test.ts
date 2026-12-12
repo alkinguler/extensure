@@ -2,7 +2,7 @@ import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promi
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { buildSpawnPlan, runCommand } from "../src/utils/exec.ts";
 import { createRuntimeContext, pathApiFor, pathListSeparator } from "../src/utils/platform.ts";
@@ -13,6 +13,7 @@ import {
   readZipEntry,
   ZipError,
 } from "../src/utils/zip.ts";
+import type { ZipErrorCode } from "../src/utils/zip.ts";
 import { createZip } from "./helpers/zip-writer.ts";
 
 let temp = "";
@@ -43,7 +44,7 @@ async function exists(filePath: string): Promise<boolean> {
   }
 }
 
-async function expectZipError(promise: Promise<unknown>, code: string): Promise<void> {
+async function expectZipError(promise: Promise<unknown>, code: ZipErrorCode): Promise<void> {
   const outcome = await promise.then(
     () => undefined,
     (error: unknown) => error,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 
 import { createAdapterRegistry } from "../src/editors/registry.ts";
 import type { EditorAdapter, EditorInstallation } from "../src/editors/types.ts";

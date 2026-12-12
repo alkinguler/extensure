@@ -1,1 +1,1 @@
-npm run build && npm run verify
+bun run build && bun run verify

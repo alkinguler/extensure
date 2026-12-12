@@ -26,7 +26,7 @@ A deprecated flag, config key or export keeps working for at least one minor rel
 
 ## Runtime floor
 
-The floor is `engines.node` in `package.json` (`>=22.12.0`). Node 22 reaches end of life on 2027-04-30; the floor is raised only in a major release. Bun and Deno support is "smoke-tested in CI" (`scripts/runtime-smoke.mjs`), not a separate floor.
+Bun is the primary runtime: its floor is `engines.bun` in `package.json` (`>=1.3.13`), and CI runs the full gate on it. Node is a supported secondary runtime with the floor `engines.node` (`>=22.12.0`); Node 22 reaches end of life on 2027-04-30. Either floor is raised only in a major release. Node 22, 24 and 26 and Deno are "smoke-tested in CI" (`scripts/runtime-smoke.mjs`); Deno has no separate floor.
 
 ## Release notes rule
 
@@ -34,4 +34,4 @@ Any change to `docs/surface.md` requires an entry under `## Unreleased` in `CHAN
 
 ## How a release happens
 
-Pushing a `v<version>` tag runs `.github/workflows/release.yml`, which builds, verifies and publishes the package. Never publish from a laptop.
+Pushing a `v<version>` tag runs `.github/workflows/release.yml`, which builds and verifies the package with Bun and publishes it with `npm publish --provenance`. Never publish from a laptop.

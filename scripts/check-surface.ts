@@ -75,7 +75,7 @@ try {
   const { values } = parseArgs({ options: { surface: { type: "string" } }, strict: true });
   if (values.surface !== undefined) surfacePath = values.surface;
 } catch {
-  exitWithSetupError("usage: node scripts/check-surface.ts [--surface <file>]");
+  exitWithSetupError("usage: bun scripts/check-surface.ts [--surface <file>]");
 }
 
 let surfaceText: string;
@@ -107,7 +107,7 @@ let helpText: string;
 try {
   helpText = execFileSync(process.execPath, ["dist/cli/index.js", "--help"], { encoding: "utf8" });
 } catch {
-  exitWithSetupError("cannot run node dist/cli/index.js --help (run npm run build first)");
+  exitWithSetupError("cannot run dist/cli/index.js --help (run bun run build first)");
 }
 const helpLines = helpText.replaceAll("\r\n", "\n").split("\n");
 const declaredCommands = (commandRows ?? []).map((row) => row.name);
@@ -128,7 +128,7 @@ for (const row of commandRows ?? []) {
 
 // Import the library by its own package name, so Node resolves it through package.json
 // `exports["."]` exactly as a consumer's `import "@arukin/extensure"` does. The specifier is a
-// variable so `npm run typecheck` never needs dist/ to exist.
+// variable so `bun run typecheck` never needs dist/ to exist.
 const packageName = "@arukin/extensure";
 let runtimeExportNames: string[] = [];
 try {
@@ -136,7 +136,7 @@ try {
   runtimeExportNames = Object.keys(libraryModule);
 } catch {
   exitWithSetupError(
-    "cannot import @arukin/extensure through package.json exports (run npm run build first)",
+    "cannot import @arukin/extensure through package.json exports (run bun run build first)",
   );
 }
 compareNames(
@@ -151,7 +151,7 @@ let declarationText = "";
 try {
   declarationText = await readFile("dist/index.d.ts", "utf8");
 } catch {
-  exitWithSetupError("cannot read dist/index.d.ts (run npm run build first)");
+  exitWithSetupError("cannot read dist/index.d.ts (run bun run build first)");
 }
 const typeExportNames = [...declarationText.matchAll(/^export type \{([^}]*)\}/gm)].flatMap(
   (exportMatch) =>

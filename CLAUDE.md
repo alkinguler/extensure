@@ -8,28 +8,28 @@ Run every command from the project root (the directory holding `package.json`), 
 
 | Task | Command |
 |---|---|
-| Install | `npm install` (CI: `npm ci`) |
-| Build | `npm run build` — `tsc -p tsconfig.build.json` then `node scripts/generate-schema.ts` |
-| Run the built CLI | `node dist/cli/index.js --help` |
-| Typecheck | `npm run typecheck` |
-| Lint | `npm run lint` (`oxlint --deny-warnings` — a warning fails) |
-| Format / check | `npm run format` · `npm run format:check` |
-| Unit tests | `npm run test` · one file: `npm run test -- test/config.test.ts` |
-| Coverage | `npm run test:coverage` (writes `coverage/coverage-final.json`) |
-| Dead code / dupes | `npm run fallow` · health with coverage: `npm run fallow:health` |
-| Full gate | `npm run build && npm run verify` |
-| Scripted checks | `npm run check:readme` · `check:surface` · `check:docs` · `check:workflows` · `smoke:runtime` (each runs `node scripts/<name>`) |
-| Pack | `npm pack --pack-destination <dir>` (runs `prepack` → build) |
+| Install | `bun install` (CI: `bun install --frozen-lockfile`) |
+| Build | `bun run build` — `tsc -p tsconfig.build.json` then `bun scripts/generate-schema.ts` |
+| Run the built CLI | `bun dist/cli/index.js --help` (Node: `node dist/cli/index.js --help`) |
+| Typecheck | `bun run typecheck` |
+| Lint | `bun run lint` (`oxlint --deny-warnings` — a warning fails) |
+| Format / check | `bun run format` · `bun run format:check` |
+| Unit tests | `bun run test` (`bun test`, root `test/` from `bunfig.toml`) · one file: `bun test test/config.test.ts` |
+| Coverage | `bun run test:coverage` (text summary; `bun test --coverage --coverage-reporter=lcov` writes `coverage/lcov.info`) |
+| Dead code / dupes | `bun run fallow` · health: `bun run fallow:health` |
+| Full gate | `bun run build && bun run verify` |
+| Scripted checks | `bun run check:readme` · `check:surface` · `check:docs` · `check:workflows` · `smoke:runtime` (each runs `bun scripts/<name>`; every script also runs under `node`) |
+| Pack | `npm pack --pack-destination <dir>` (runs `prepack` → `bun run build`, so Bun must be on PATH) |
 
-**Gate:** a task is done only when every command in its Verify block exits as stated. Steps 1–16 run `format:check`, `lint`, `typecheck` and `test` individually (fallow can flag exports that are declared early and consumed later); from step 17 on, the full `npm run verify` (format:check → lint → typecheck → test → fallow) must exit 0. Steps that touch `src/cli/**` or `scripts/**` also run `npm run build` and the built CLI.
+**Gate:** a change is done only when the `verify-gate` skill's Verify block passes: `bun run build`, `bun run verify` (format:check → lint → typecheck → test → fallow), the scripted checks, and `node scripts/runtime-smoke.mjs` so Node keeps working. The Verify blocks in `blueprints/extensure/` predate the Bun migration and are the historical record.
 
-Runtime is pinned in `.nvmrc` (`24`); the published floor is `engines.node` in `package.json`. Dependency versions live in `package-lock.json` — read it, never guess one.
+Bun is the primary runtime and the toolchain: CI pins Bun `1.4.5`; the published floors are `engines.bun` and `engines.node` in `package.json`. `.nvmrc` (`24`) pins the Node used for the secondary-runtime smoke. Dependency versions live in `bun.lock` — read it, never guess one. `npm` is used only to publish, from `.github/workflows/release.yml`.
 
 Commits are checked by commitlint (Conventional Commits): `feat: …`, `fix: …`, `chore: …`, `docs: …`, `test: …`, `ci: …`, lowercase subject, header ≤ 100 chars. The pre-commit hook runs lint-staged (`oxlint --fix`, `oxfmt --no-error-on-unmatched-pattern`).
 
 ## Stack
 
-TypeScript 6 (ESM, `nodenext`) · Node `node:` built-ins + global `fetch` only · `zod` (the only runtime dependency) · Vitest + v8 coverage · oxlint + oxfmt · husky + lint-staged + commitlint · fallow · npm. Runs on Node, Bun and Deno.
+TypeScript 6 (ESM, `nodenext`) · Node `node:` built-ins + global `fetch` only · `zod` (the only runtime dependency) · `bun test` (`bun:test`, Vitest-compatible API) · oxlint + oxfmt · husky + lint-staged + commitlint · fallow · Bun (package manager, test runner, script runner). Runs on Bun (primary), Node and Deno.
 
 ## Architecture
 
@@ -112,8 +112,8 @@ Build order and acceptance criteria: `blueprints/extensure/tasks.json` and `blue
 
 1. `--json` prints exactly one JSON document on stdout; every diagnostic goes to stderr. Never prompt for input.
 2. Exit codes follow the table above exactly; tests assert the specific code, never just "non-zero".
-3. `src/index.ts` exports exactly the names in `docs/surface.md`; `node scripts/check-surface.ts` must pass after any change to it.
+3. `src/index.ts` exports exactly the names in `docs/surface.md`; `bun scripts/check-surface.ts` must pass after any change to it.
 4. The built CLI lives at `dist/cli/index.js` — the `bin` in `package.json`, `tsconfig.build.json` (`rootDir` `src`, `outDir` `dist`) and every command agree on that path.
-5. Never edit `package.json`, `tsconfig*.json`, `vitest.config.ts`, `.oxlintrc.json`, `.oxfmtrc.json`, `.fallowrc.json` or the husky hooks unless the current task says so. Never edit `schema.json` by hand — `npm run build` writes it.
+5. Never edit `package.json`, `tsconfig*.json`, `bunfig.toml`, `.oxlintrc.json`, `.oxfmtrc.json`, `.fallowrc.json` or the husky hooks unless the current task says so. Never edit `schema.json` by hand — `bun run build` writes it.
 6. Never commit secrets, `dist/`, `coverage/` or `*.tgz`. Never publish from a laptop — releases go through `.github/workflows/release.yml`.
 7. Never mark a task done with a failing gate command.

@@ -12,46 +12,53 @@ type AssertionRun = { failures: string[]; exitCode: number };
 const CI_WORKFLOW = ".github/workflows/ci.yml";
 const RELEASE_WORKFLOW = ".github/workflows/release.yml";
 
+const BUN_INSTALL = "- run: bun install --frozen-lockfile";
+const BUN_BUILD = "- run: bun run build";
+const BUN_VERIFY = "- run: bun run verify";
+const NPM_PUBLISH = "- run: npm publish --provenance --access public";
+
 const requiredReleaseLines = [
   'tags: ["v*"]',
   "id-token: write",
   "contents: read",
+  "bun-version: 1.4.5",
   "registry-url: https://registry.npmjs.org",
-  "- run: npm ci",
-  "- run: npm run build",
-  "- run: npm run verify",
-  "- run: npm publish --provenance --access public",
+  BUN_INSTALL,
+  BUN_BUILD,
+  BUN_VERIFY,
+  NPM_PUBLISH,
 ];
-const FALLOW_UNDER_NODE_ONLY = "fallow runs under Node only (no bun or deno verify/fallow step)";
+const BUN_ONLY_IN_CI = "ci installs and runs scripts with bun only (no npm ci, install or run)";
 
 const requiredCiRunLines = [
-  "- run: npm ci",
-  "- run: npm run build",
-  "- run: npm run verify",
-  "- run: node dist/cli/index.js --version",
-  "- run: node scripts/check-surface.ts",
-  "- run: node scripts/check-docs-examples.ts",
-  "- run: node scripts/check-workflows.ts",
-  "- run: node scripts/runtime-smoke.mjs",
+  BUN_INSTALL,
+  BUN_BUILD,
+  BUN_VERIFY,
+  "- run: bun dist/cli/index.js --version",
+  "- run: bun scripts/check-surface.ts",
+  "- run: bun scripts/check-docs-examples.ts",
+  "- run: bun scripts/check-workflows.ts",
+  "- run: bun scripts/runtime-smoke.mjs",
 ];
 
 const requiredRuntimeLines = [
   "bun-version: 1.4.5",
   "deno-version: 2.9.9",
-  "run: bun scripts/runtime-smoke.mjs",
-  "run: deno run -A scripts/runtime-smoke.mjs",
-  "runtime: [bun, deno]",
+  "node: [22, 24, 26]",
+  "- run: node scripts/runtime-smoke.mjs",
+  "- run: deno run -A scripts/runtime-smoke.mjs",
 ];
 
-const forbiddenFallowFragments = [
-  "bun run verify",
-  "bun run fallow",
-  "deno task",
-  "deno run -A npm:fallow",
-];
+const forbiddenNpmFragments = ["npm ci", "npm install", "npm i ", "npm run", "cache: npm"];
 
 function countLines(lines: string[], wanted: string): number {
   return lines.filter((line) => line === wanted).length;
+}
+
+function comesBefore(lines: string[], earlier: string, later: string): boolean {
+  const earlierIndex = lines.indexOf(earlier);
+  const laterIndex = lines.indexOf(later);
+  return earlierIndex !== -1 && laterIndex !== -1 && earlierIndex < laterIndex;
 }
 
 const assertions: WorkflowAssertion[] = [
@@ -62,13 +69,8 @@ const assertions: WorkflowAssertion[] = [
   },
   {
     file: CI_WORKFLOW,
-    description: "both matrices cover ubuntu, macOS and Windows",
-    check: (lines) => countLines(lines, "os: [ubuntu-latest, macos-latest, windows-latest]") >= 2,
-  },
-  {
-    file: CI_WORKFLOW,
-    description: "the verify job covers Node 22, 24 and 26",
-    check: (lines) => lines.includes("node: [22, 24, 26]"),
+    description: "the bun, node and deno matrices all cover ubuntu, macOS and Windows",
+    check: (lines) => countLines(lines, "os: [ubuntu-latest, macos-latest, windows-latest]") >= 3,
   },
   ...requiredCiRunLines.map((runLine): WorkflowAssertion => ({
     file: CI_WORKFLOW,
@@ -77,12 +79,8 @@ const assertions: WorkflowAssertion[] = [
   })),
   {
     file: CI_WORKFLOW,
-    description: "'- run: npm run build' comes before '- run: npm run verify'",
-    check: (lines) => {
-      const buildIndex = lines.indexOf("- run: npm run build");
-      const verifyIndex = lines.indexOf("- run: npm run verify");
-      return buildIndex !== -1 && verifyIndex !== -1 && buildIndex < verifyIndex;
-    },
+    description: `'${BUN_BUILD}' comes before '${BUN_VERIFY}'`,
+    check: (lines) => comesBefore(lines, BUN_BUILD, BUN_VERIFY),
   },
   ...requiredRuntimeLines.map((runtimeLine): WorkflowAssertion => ({
     file: CI_WORKFLOW,
@@ -91,9 +89,9 @@ const assertions: WorkflowAssertion[] = [
   })),
   {
     file: CI_WORKFLOW,
-    description: FALLOW_UNDER_NODE_ONLY,
+    description: BUN_ONLY_IN_CI,
     check: (lines) =>
-      !lines.some((line) => forbiddenFallowFragments.some((fragment) => line.includes(fragment))),
+      !lines.some((line) => forbiddenNpmFragments.some((fragment) => line.includes(fragment))),
   },
   {
     file: CI_WORKFLOW,
@@ -108,7 +106,7 @@ const assertions: WorkflowAssertion[] = [
       text.includes("grep -qx 'docs/surface.md'") &&
       text.includes("grep -qx 'CHANGELOG.md'"),
   },
-  // Step 18: the tag-triggered release workflow.
+  // The tag-triggered release: bun builds and verifies, npm publishes with provenance.
   ...requiredReleaseLines.map((releaseLine): WorkflowAssertion => ({
     file: RELEASE_WORKFLOW,
     description: `has the line '${releaseLine}'`,
@@ -116,22 +114,16 @@ const assertions: WorkflowAssertion[] = [
   })),
   {
     file: RELEASE_WORKFLOW,
-    description: "'- run: npm run build' comes before '- run: npm run verify'",
-    check: (lines) => {
-      const buildIndex = lines.indexOf("- run: npm run build");
-      const verifyIndex = lines.indexOf("- run: npm run verify");
-      return buildIndex !== -1 && verifyIndex !== -1 && buildIndex < verifyIndex;
-    },
+    description: `'${BUN_BUILD}' comes before '${BUN_VERIFY}', which comes before publishing`,
+    check: (lines) =>
+      comesBefore(lines, BUN_BUILD, BUN_VERIFY) && comesBefore(lines, BUN_VERIFY, NPM_PUBLISH),
   },
   {
     file: RELEASE_WORKFLOW,
     description: "exactly one line publishes, and it is the provenance one",
     check: (lines) => {
       const publishLines = lines.filter((line) => line.includes("npm publish"));
-      return (
-        publishLines.length === 1 &&
-        publishLines[0] === "- run: npm publish --provenance --access public"
-      );
+      return publishLines.length === 1 && publishLines[0] === NPM_PUBLISH;
     },
   },
   {
@@ -180,17 +172,17 @@ async function readAllWorkflows(): Promise<Map<string, WorkflowText>> {
 async function runSelfTest(): Promise<number> {
   const workflows = await readAllWorkflows();
   const ciWorkflow = workflows.get(CI_WORKFLOW);
-  const tamperedText = `${ciWorkflow?.text ?? ""}\n- run: bun run verify\n`;
+  const tamperedText = `${ciWorkflow?.text ?? ""}\n- run: npm ci\n`;
   workflows.set(CI_WORKFLOW, toWorkflowText(tamperedText));
   const tamperedRun = runAssertions(workflows);
   const rejected =
     tamperedRun.exitCode === 1 &&
-    tamperedRun.failures.some((failure) => failure.includes(FALLOW_UNDER_NODE_ONLY));
+    tamperedRun.failures.some((failure) => failure.includes(BUN_ONLY_IN_CI));
   if (!rejected) {
-    process.stderr.write("self-test: bun run verify was not rejected\n");
+    process.stderr.write("self-test: an npm ci step was not rejected\n");
     return 1;
   }
-  process.stdout.write("check-workflows self-test: bun run verify was rejected\n");
+  process.stdout.write("check-workflows self-test: an npm ci step was rejected\n");
   return 0;
 }
 

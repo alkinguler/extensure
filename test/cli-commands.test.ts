@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { runCli } from "../src/cli/main.ts";
 import type { CliIo } from "../src/cli/main.ts";
@@ -206,19 +206,52 @@ describe("extensure init", () => {
     const configPath = path.join(temp, "extensure.config.json");
     const written = JSON.parse(await readFile(configPath, "utf8")) as {
       $schema: string;
-      editors: { vscode: { required: { id: string }[] } };
+      editors: { vscode: { required: { id: string; minVersion?: string }[] } };
     };
     expect(written.$schema).toBe("./node_modules/@arukin/extensure/schema.json");
-    expect(written.editors.vscode.required.map((rule) => rule.id)).toEqual([
-      "A.ext",
-      "b.ext",
-      "c.ext",
+    expect(written.editors.vscode.required).toEqual([
+      { id: "A.ext", minVersion: "2.0.0" },
+      { id: "b.ext", minVersion: "1.0.0" },
+      { id: "c.ext", minVersion: "3.0.0" },
     ]);
     await expect(loadConfig({ configPath })).resolves.toMatchObject({
       config: {
         editors: { vscode: { required: [{ id: "A.ext" }, { id: "b.ext" }, { id: "c.ext" }] } },
       },
     });
+  });
+
+  it("writes the lowest installed version as minVersion and omits it when a version is unparsable", async () => {
+    const context = vscodeContext({
+      ...codeCommands("/usr/bin/code", [
+        "a.ext@2.10.0",
+        "b.ext@1.0.0",
+        "c.ext",
+        "d.ext@0.3.0-beta",
+      ]),
+      ...codeCommands("/snap/bin/codium", [
+        "A.ext@2.9.1",
+        "b.ext@nightly",
+        "c.ext@1.0.0",
+        "d.ext@0.3.0-beta",
+      ]),
+    });
+
+    const run = await runInProcess(["init"], context);
+
+    expect(run.exitCode).toBe(0);
+    const written = JSON.parse(
+      await readFile(path.join(temp, "extensure.config.json"), "utf8"),
+    ) as { editors: { vscode: { required: { id: string; minVersion?: string }[] } } };
+    expect(written.editors.vscode.required).toEqual([
+      { id: "a.ext", minVersion: "2.9.1" },
+      { id: "b.ext" },
+      { id: "c.ext" },
+      { id: "d.ext", minVersion: "0.3.0-beta" },
+    ]);
+
+    const check = await runInProcess(["check", "--json"], context);
+    expect(check.exitCode).toBe(0);
   });
 
   it("refuses to overwrite without --force, overwrites with it, and rejects a bad --editors value", async () => {

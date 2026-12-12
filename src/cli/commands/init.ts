@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { EnvironmentError } from "../../config/errors.ts";
 import { detectEditors } from "../../core/check.ts";
+import { compareVersions, parseVersion } from "../../core/version.ts";
 import { defaultRegistry } from "../../editors/registry.ts";
 import type { EditorFamily, EditorInstallation } from "../../editors/types.ts";
 import type { RuntimeContext } from "../../utils/platform.ts";
@@ -10,6 +11,8 @@ import type { CliIo } from "../main.ts";
 import { renderJson } from "../output.ts";
 
 export type InitCommandOptions = { editors?: EditorFamily[]; force: boolean };
+
+type InitRule = { id: string; minVersion?: string };
 
 const CONFIG_FILE_NAME = "extensure.config.json";
 const SCHEMA_REFERENCE = "./node_modules/@arukin/extensure/schema.json";
@@ -24,24 +27,47 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
-async function installedIdsFor(
+function compareRuleIds(left: InitRule, right: InitRule): number {
+  if (left.id < right.id) return -1;
+  return left.id > right.id ? 1 : 0;
+}
+
+// The lowest installed version becomes minVersion, so every installation on this machine
+// already satisfies the rule. An id with any unparsable version gets no minVersion: check
+// reports an unparsable version as outdated, and init must not write a failing config.
+async function installedRulesFor(
   family: EditorFamily,
   installations: EditorInstallation[],
   context: RuntimeContext,
-): Promise<string[]> {
+): Promise<InitRule[]> {
   const adapter = defaultRegistry.get(family);
   if (adapter === undefined) return [];
-  const idsByKey = new Map<string, string>();
+  const rulesByKey = new Map<string, InitRule>();
+  const unversionedKeys = new Set<string>();
   for (const installation of installations) {
     if (installation.family !== family) continue;
     for (const extension of await adapter.listInstalled(installation, context)) {
       if (extension.bundled === true) continue;
       // VS Code ids are case-insensitive: the first spelling seen wins.
       const key = family === "vscode" ? extension.id.toLowerCase() : extension.id;
-      if (!idsByKey.has(key)) idsByKey.set(key, extension.id);
+      const rule = rulesByKey.get(key) ?? { id: extension.id };
+      rulesByKey.set(key, rule);
+      const installedVersion = parseVersion(extension.version);
+      if (installedVersion === undefined) {
+        unversionedKeys.add(key);
+        continue;
+      }
+      const lowestSoFar = rule.minVersion === undefined ? undefined : parseVersion(rule.minVersion);
+      if (lowestSoFar === undefined || compareVersions(installedVersion, lowestSoFar) < 0) {
+        rule.minVersion = extension.version;
+      }
     }
   }
-  return [...idsByKey.values()].toSorted();
+  for (const key of unversionedKeys) {
+    const rule = rulesByKey.get(key);
+    if (rule !== undefined) delete rule.minVersion;
+  }
+  return [...rulesByKey.values()].toSorted(compareRuleIds);
 }
 
 export async function runInitCommand(
@@ -66,11 +92,10 @@ export async function runInitCommand(
     FAMILY_ORDER.filter((family) =>
       installations.some((installation) => installation.family === family),
     );
-  const editors: Partial<Record<EditorFamily, { required: { id: string }[] }>> = {};
+  const editors: Partial<Record<EditorFamily, { required: InitRule[] }>> = {};
   for (const family of FAMILY_ORDER) {
     if (!requestedFamilies.includes(family)) continue;
-    const ids = await installedIdsFor(family, installations, context);
-    editors[family] = { required: ids.map((id) => ({ id })) };
+    editors[family] = { required: await installedRulesFor(family, installations, context) };
   }
 
   await writeFile(configPath, renderJson({ $schema: SCHEMA_REFERENCE, editors }), "utf8");

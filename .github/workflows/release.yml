@@ -13,15 +13,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run verify
+      - run: bun scripts/check-surface.ts
+      - run: bun scripts/check-docs-examples.ts
+      # Bun builds and verifies; npm only uploads (trusted publishing over OIDC, with provenance).
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - run: npm ci
-      - run: npm run build
-      - run: npm run verify
-      - run: node scripts/check-surface.ts
-      - run: node scripts/check-docs-examples.ts
       - name: tag matches package.json version
         shell: bash
         run: test "v$(npm pkg get version | tr -d '"')" = "$GITHUB_REF_NAME"

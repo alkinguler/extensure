@@ -22,10 +22,10 @@ description: Add support for a new editor family (for example Zed, Neovim, Visua
 ## Verify
 
 ```bash
-npm run test -- test/<family>.test.ts   # expect: exit 0, 0 failed
-npm run build                            # expect: exit 0 — verify's scripted checks read dist/
-npm run verify                           # expect: exit 0
-node scripts/check-surface.ts            # expect: exit 0
+bun test test/<family>.test.ts           # expect: exit 0, 0 fail
+bun run build                            # expect: exit 0 — verify's scripted checks read dist/
+bun run verify                           # expect: exit 0
+bun scripts/check-surface.ts             # expect: exit 0
 ```
 
 ## Do not

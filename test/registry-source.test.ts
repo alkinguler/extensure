@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { checkMinVersion, compareVersions, parseVersion } from "../src/core/version.ts";
 import type { EditorInstallation } from "../src/editors/types.ts";
@@ -98,7 +98,7 @@ function buildRequest(overrides: Partial<SourceRequest>): SourceRequest {
     installation: vscodeInstallation,
     config: { registry: { vscode: baseUrl } },
     versionPolicy,
-    context: createFakeContext({ fetch: (...fetchArguments) => fetch(...fetchArguments) }),
+    context: createFakeContext({ fetch: (input, init) => fetch(input, init) }),
     ...overrides,
   };
 }

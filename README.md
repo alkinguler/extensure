@@ -10,15 +10,16 @@ IDEs (including Toolbox installs and Android Studio).
 ## Run it
 
 ```sh
-npx @arukin/extensure check
+bunx --bun @arukin/extensure check
 ```
 
-The same package runs with `bunx @arukin/extensure` and `deno run -A npm:@arukin/extensure`.
+The same package runs on Node with `npx @arukin/extensure` and on Deno with
+`deno run -A npm:@arukin/extensure`.
 
 ## Usage
 
 The three examples below are the documented contract. Each output block is byte-identical to a file
-in `docs/examples/`, and `node scripts/check-readme-examples.ts` fails if they drift.
+in `docs/examples/`, and `bun scripts/check-readme-examples.ts` fails if they drift.
 
 <!-- example: docs/examples/01-help.txt -->
 
@@ -148,9 +149,10 @@ Run 'extensure --help' for usage.
 
 ## Install
 
-Run it without installing: `npx @arukin/extensure`, `bunx @arukin/extensure` or
-`deno run -A npm:@arukin/extensure`. Node is the primary runtime (`>=22.12.0`); Bun and Deno are
-smoke-tested in CI. To pin it for a team, add `@arukin/extensure` as a dev dependency and call
+Run it without installing: `bunx --bun @arukin/extensure`, `npx @arukin/extensure` or
+`deno run -A npm:@arukin/extensure`. Bun is the primary runtime (`>=1.3.13`) and runs the full test
+suite in CI; Node (`>=22.12.0`) and Deno are smoke-tested in CI. To pin it for a team, add
+`@arukin/extensure` as a dev dependency (`bun add -d @arukin/extensure`) and call
 `extensure check` from a script or a CI job. The same package is an importable library; its exports
 are listed in `docs/surface.md`.
 

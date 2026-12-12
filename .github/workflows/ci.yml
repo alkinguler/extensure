@@ -10,7 +10,28 @@ permissions:
 
 jobs:
   verify:
-    name: verify (${{ matrix.os }}, node ${{ matrix.node }})
+    name: verify (${{ matrix.os }}, bun)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run verify
+      - run: bun dist/cli/index.js --version
+      - run: bun scripts/check-surface.ts
+      - run: bun scripts/check-docs-examples.ts
+      - run: bun scripts/check-workflows.ts
+      - run: bun scripts/runtime-smoke.mjs
+
+  node-smoke:
+    name: smoke (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -19,47 +40,34 @@ jobs:
         node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run build
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm run verify
-      - run: node dist/cli/index.js --version
-      - run: node scripts/check-surface.ts
-      - run: node scripts/check-docs-examples.ts
-      - run: node scripts/check-workflows.ts
       - run: node scripts/runtime-smoke.mjs
 
-  runtime-smoke:
-    name: smoke (${{ matrix.os }}, ${{ matrix.runtime }})
+  deno-smoke:
+    name: smoke (${{ matrix.os }}, deno)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        runtime: [bun, deno]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - if: matrix.runtime == 'bun'
-        uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - if: matrix.runtime == 'bun'
-        run: bun scripts/runtime-smoke.mjs
-      - if: matrix.runtime == 'deno'
-        uses: denoland/setup-deno@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - uses: denoland/setup-deno@v2
         with:
           deno-version: 2.9.9
-      - if: matrix.runtime == 'deno'
-        run: deno run -A scripts/runtime-smoke.mjs
+      - run: deno run -A scripts/runtime-smoke.mjs
 
   changelog:
     if: github.event_name == 'pull_request'

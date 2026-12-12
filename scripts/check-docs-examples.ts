@@ -93,7 +93,7 @@ const runUnknownFlagExample: ExampleRunner = async (goldenName, goldenText) => {
 };
 
 const runCheckJsonExample: ExampleRunner = async (goldenName, goldenText) => {
-  // A computed specifier, so `npm run typecheck` never needs dist/ to exist.
+  // A computed specifier, so `bun run typecheck` never needs dist/ to exist.
   const builtMain = (await import(
     new URL("../dist/cli/main.js", import.meta.url).href
   )) as BuiltCliModule;

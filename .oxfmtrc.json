@@ -3,7 +3,7 @@
     "blueprints/**",
     "dist/**",
     "coverage/**",
-    "package-lock.json",
+    "bun.lock",
     "package.json",
     "schema.json",
     "CLAUDE.md",

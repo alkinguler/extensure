@@ -10,8 +10,8 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["bun"]
   },
-  "include": ["src", "test", "scripts", "vitest.config.ts"],
+  "include": ["src", "test", "scripts"],
   "exclude": ["node_modules", "dist", "coverage", "blueprints"]
 }

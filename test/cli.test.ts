@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 
 import { HELP_TEXT, main, reportError } from "../src/cli/main.ts";
 import { ConfigError, EnvironmentError, UsageError } from "../src/config/errors.ts";

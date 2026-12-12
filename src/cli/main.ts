@@ -272,7 +272,7 @@ function completeContext(context: Partial<RuntimeContext>): RuntimeContext {
     platform: context.platform ?? toSupportedPlatform(process.platform),
     homeDir: context.homeDir ?? os.homedir(),
     runCommand: context.runCommand ?? runCommand,
-    fetch: context.fetch ?? ((...fetchArguments) => globalThis.fetch(...fetchArguments)),
+    fetch: context.fetch ?? ((input, init) => globalThis.fetch(input, init)),
     ...(context.jetbrainsSearchRoots === undefined
       ? {}
       : { jetbrainsSearchRoots: context.jetbrainsSearchRoots }),

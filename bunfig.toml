@@ -1,0 +1,4 @@
+[test]
+# Only the project's own tests: never blueprints/, dist/ or node_modules/.
+root = "test"
+coverageDir = "coverage"

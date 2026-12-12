@@ -14,6 +14,6 @@ paths:
 - Never prompt, never read stdin, never wait for a keypress.
 - Parse arguments only with `node:util` `parseArgs` in `src/cli/main.ts`, `strict: true`. Unknown command or flag → `UsageError` → usage on stderr, exit exactly 2.
 - Map errors to exit codes in one place (`src/cli/main.ts`): `UsageError` 2, `ConfigError` 3, `EnvironmentError` 4, expected failures 1, success 0. Any other thrown error: message on stderr, exit 1.
-- `--help` text and every documented output are mirrored in `docs/examples/*.txt`; change a golden and its README block together, then run `node scripts/check-readme-examples.ts`.
+- `--help` text and every documented output are mirrored in `docs/examples/*.txt`; change a golden and its README block together, then run `bun scripts/check-readme-examples.ts`.
 - New commands or flags get a row in `docs/surface.md` (Commands section) in the same change.
 - `src/cli/index.ts` keeps `#!/usr/bin/env node` as its first line and contains nothing but the call into `main.ts`.
