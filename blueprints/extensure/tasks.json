@@ -31,7 +31,7 @@
       "docs/examples/03-unknown-flag.txt",
       "scripts/check-readme-examples.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E1-T2",
@@ -67,7 +67,7 @@
       "scripts/generate-schema.ts",
       "test/cli.test.ts"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E1-T3",
@@ -98,7 +98,7 @@
       "scripts/check-surface.ts",
       "test/fixtures/surface-drift.md"
     ],
-    "status": "pending"
+    "status": "done"
   },
   {
     "id": "E1-T4",
