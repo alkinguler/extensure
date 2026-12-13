@@ -9,7 +9,9 @@ const ANSI_YELLOW = "\u001b[33m";
 const ANSI_RED = "\u001b[31m";
 const ANSI_RESET = "\u001b[39m";
 
-const STATUS_COLORS: Readonly<Record<string, string>> = {
+type RenderedStatus = RuleResult["status"] | InstallOutcome["status"];
+
+const STATUS_COLORS: Readonly<Partial<Record<RenderedStatus, string>>> = {
   ok: ANSI_GREEN,
   installed: ANSI_GREEN,
   "already-ok": ANSI_GREEN,
@@ -35,10 +37,10 @@ export function useColor(
 }
 
 function renderStatus(
-  status: string,
+  status: RenderedStatus,
   options: RenderOptions,
   columnWidth = STATUS_COLUMN_WIDTH,
-  label = status,
+  label: string = status,
 ): string {
   const padding = " ".repeat(Math.max(1, columnWidth - label.length));
   const colorCode = STATUS_COLORS[status];
