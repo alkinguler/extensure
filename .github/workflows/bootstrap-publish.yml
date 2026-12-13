@@ -1,0 +1,40 @@
+# One-time bootstrap, run by hand. npm only lets a package get a trusted publisher once the
+# package exists, so this publishes a 0.0.0 placeholder with a short-lived NPM_TOKEN secret.
+# Once trusted publishing is set up on npmjs.com, delete this file and the NPM_TOKEN secret:
+# every real version is published by release.yml from a v* tag, without a token.
+name: bootstrap-publish
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  publish-placeholder:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run verify
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+      - name: refuse when the package already exists
+        shell: bash
+        run: |
+          if npm view @arukin/extensure name >/dev/null 2>&1; then
+            echo "@arukin/extensure is already on npm: publish through release.yml instead" >&2
+            exit 1
+          fi
+      # Changes only this runner's checkout; the committed version stays as it is.
+      - run: npm pkg set version=0.0.0
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
