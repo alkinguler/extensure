@@ -3,42 +3,65 @@ import { loadConfig, toDisplayPath } from "../config/load.ts";
 import type { ExtensureConfig } from "../config/schema.ts";
 import { defaultRegistry } from "../editors/registry.ts";
 import type { AdapterRegistry } from "../editors/registry.ts";
-import type { EditorFamily, EditorInstallation, InstalledExtension } from "../editors/types.ts";
-import { createRuntimeContext } from "../utils/platform.ts";
-import type { RuntimeContext } from "../utils/platform.ts";
+import type {
+  EditorAdapter,
+  EditorFamily,
+  EditorInstallation,
+  InstalledExtension,
+} from "../editors/types.ts";
+import { createRuntimeContext } from "../utils/runtime-context.ts";
+import type { RuntimeContext } from "../utils/runtime-context.ts";
+import type { CheckOptions, CheckReport, RuleResult } from "./types.ts";
 import { checkMinVersion } from "./version.ts";
-
-export interface CheckOptions {
-  configPath?: string;
-  offline?: boolean;
-  context?: Partial<RuntimeContext>;
-}
-
-export interface RuleResult {
-  ruleId: string;
-  installation: EditorInstallation;
-  status: "ok" | "missing" | "outdated" | "skipped";
-  installedVersion?: string;
-  reason?: string;
-}
-
-export interface CheckReport {
-  configPath: string;
-  installations: EditorInstallation[];
-  results: RuleResult[];
-  ok: boolean;
-}
+import type { MinVersionVerdict } from "./version.ts";
 
 type Rule = { id: string; minVersion?: string; only?: readonly string[] };
 
-const FAMILY_ORDER: readonly EditorFamily[] = ["vscode", "jetbrains"];
+type VersionFinding = Pick<RuleResult, "status" | "installedVersion" | "reason">;
+
+export const FAMILY_ORDER: readonly EditorFamily[] = ["vscode", "jetbrains"];
+
+const OUTDATED_REASONS: Readonly<Record<Exclude<MinVersionVerdict, "ok">, string>> = {
+  unparsable: "unparsable-version",
+  below: "below-min-version",
+};
+
+// VS Code extension ids are case-insensitive; JetBrains plugin ids are not.
+export function lookupKey(family: EditorFamily, extensionId: string): string {
+  return family === "vscode" ? extensionId.toLowerCase() : extensionId;
+}
+
+// A rule needs no action when it is satisfied or does not apply to the installation.
+export function needsNoAction(result: RuleResult): boolean {
+  return result.status === "ok" || result.status === "skipped";
+}
+
+export function assertEditorsDetected(installations: EditorInstallation[]): void {
+  if (installations.length === 0) {
+    throw new EnvironmentError(
+      "no supported editor installation detected (VS Code family, JetBrains)",
+    );
+  }
+}
 
 function rulesFor(config: ExtensureConfig, family: EditorFamily): Rule[] {
   return config.editors[family]?.required ?? [];
 }
 
-function lookupKey(family: EditorFamily, extensionId: string): string {
-  return family === "vscode" ? extensionId.toLowerCase() : extensionId;
+function isExcludedByOnly(rule: Rule, installation: EditorInstallation): boolean {
+  return rule.only !== undefined && !rule.only.includes(installation.kind);
+}
+
+function evaluateVersion(rule: Rule, extension: InstalledExtension): VersionFinding {
+  const versionPart = extension.version === "" ? {} : { installedVersion: extension.version };
+  // A bundled plugin ships with the IDE, so its version is never checked.
+  const verdict: MinVersionVerdict =
+    extension.bundled === true || rule.minVersion === undefined
+      ? "ok"
+      : checkMinVersion(extension.version, rule.minVersion);
+  return verdict === "ok"
+    ? { status: "ok", ...versionPart }
+    : { status: "outdated", ...versionPart, reason: OUTDATED_REASONS[verdict] };
 }
 
 function evaluateRule(
@@ -47,25 +70,56 @@ function evaluateRule(
   installedById: Map<string, InstalledExtension>,
 ): RuleResult {
   const base = { ruleId: rule.id, installation };
-  if (rule.only !== undefined && !rule.only.includes(installation.kind)) {
+  if (isExcludedByOnly(rule, installation)) {
     return { ...base, status: "skipped", reason: "excluded-by-only" };
   }
   const extension = installedById.get(lookupKey(installation.family, rule.id));
   if (extension === undefined) {
     return { ...base, status: "missing", reason: "not-installed" };
   }
-  const versionPart = extension.version === "" ? {} : { installedVersion: extension.version };
-  if (extension.bundled === true || rule.minVersion === undefined) {
-    return { ...base, status: "ok", ...versionPart };
+  return { ...base, ...evaluateVersion(rule, extension) };
+}
+
+async function detectFamilies(
+  families: readonly EditorFamily[],
+  registry: AdapterRegistry,
+  context: RuntimeContext,
+): Promise<EditorInstallation[]> {
+  const installations: EditorInstallation[] = [];
+  for (const family of families) {
+    const adapter = registry.get(family);
+    if (adapter !== undefined) installations.push(...(await adapter.detect(context)));
   }
-  const verdict = checkMinVersion(extension.version, rule.minVersion);
-  if (verdict === "unparsable") {
-    return { ...base, status: "outdated", ...versionPart, reason: "unparsable-version" };
+  return installations;
+}
+
+async function installedIndex(
+  adapter: EditorAdapter,
+  installation: EditorInstallation,
+  context: RuntimeContext,
+): Promise<Map<string, InstalledExtension>> {
+  const installed = await adapter.listInstalled(installation, context);
+  return new Map(
+    installed.map((extension) => [lookupKey(installation.family, extension.id), extension]),
+  );
+}
+
+async function checkInstallations(
+  installations: EditorInstallation[],
+  config: ExtensureConfig,
+  registry: AdapterRegistry,
+  context: RuntimeContext,
+): Promise<RuleResult[]> {
+  const results: RuleResult[] = [];
+  for (const installation of installations) {
+    const adapter = registry.get(installation.family);
+    if (adapter === undefined) continue;
+    const installedById = await installedIndex(adapter, installation, context);
+    for (const rule of rulesFor(config, installation.family)) {
+      results.push(evaluateRule(rule, installation, installedById));
+    }
   }
-  if (verdict === "below") {
-    return { ...base, status: "outdated", ...versionPart, reason: "below-min-version" };
-  }
-  return { ...base, status: "ok", ...versionPart };
+  return results;
 }
 
 export async function runCheck(
@@ -77,39 +131,15 @@ export async function runCheck(
     configPath: options.configPath,
     context: { cwd: context.cwd, env: context.env },
   });
-
-  const familyAdapters = FAMILY_ORDER.filter((family) => config.editors[family] !== undefined)
-    .map((family) => registry.get(family))
-    .filter((adapter) => adapter !== undefined);
-
-  const installations: EditorInstallation[] = [];
-  for (const adapter of familyAdapters) {
-    installations.push(...(await adapter.detect(context)));
-  }
-  if (installations.length === 0) {
-    throw new EnvironmentError(
-      "no supported editor installation detected (VS Code family, JetBrains)",
-    );
-  }
-
-  const results: RuleResult[] = [];
-  for (const installation of installations) {
-    const adapter = registry.get(installation.family);
-    if (adapter === undefined) continue;
-    const installedById = new Map<string, InstalledExtension>();
-    for (const extension of await adapter.listInstalled(installation, context)) {
-      installedById.set(lookupKey(installation.family, extension.id), extension);
-    }
-    for (const rule of rulesFor(config, installation.family)) {
-      results.push(evaluateRule(rule, installation, installedById));
-    }
-  }
-
+  const configuredFamilies = FAMILY_ORDER.filter((family) => config.editors[family] !== undefined);
+  const installations = await detectFamilies(configuredFamilies, registry, context);
+  assertEditorsDetected(installations);
+  const results = await checkInstallations(installations, config, registry, context);
   return {
     configPath: toDisplayPath(context.cwd, configPath),
     installations,
     results,
-    ok: results.every((result) => result.status === "ok" || result.status === "skipped"),
+    ok: results.every(needsNoAction),
   };
 }
 
@@ -121,12 +151,5 @@ export async function detectEditors(
   options: { context?: Partial<RuntimeContext> } = {},
 ): Promise<EditorInstallation[]> {
   const context = createRuntimeContext(options.context);
-  const installations: EditorInstallation[] = [];
-  for (const family of FAMILY_ORDER) {
-    const adapter = defaultRegistry.get(family);
-    if (adapter !== undefined) {
-      installations.push(...(await adapter.detect(context)));
-    }
-  }
-  return installations;
+  return detectFamilies(FAMILY_ORDER, defaultRegistry, context);
 }

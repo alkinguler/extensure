@@ -58,9 +58,10 @@ TypeScript 6 (ESM, `nodenext`) · Node `node:` built-ins + global `fetch` only �
 | Process spawning | `src/utils/exec.ts` `runCommand()` — the only place `node:child_process` is used |
 | Zip / jar reading | `src/utils/zip.ts` |
 | Editor adapter contract | `src/editors/types.ts` (`EditorAdapter`) + `src/editors/registry.ts` |
+| Check / install result and option types | `src/core/types.ts` (`CheckReport`, `RuleResult`, `InstallReport`, …) — a layer's `types.ts` holds only types other layers or the public API use; every other type stays in the file that uses it |
 | Public library surface | `src/index.ts` (only barrel) ↔ `docs/surface.md`, checked by `scripts/check-surface.ts` |
 | Documented CLI output | `docs/examples/*.txt` goldens ↔ README blocks, checked by `scripts/check-readme-examples.ts` |
-| Environment access | `RuntimeContext` `{ cwd, env, platform, homeDir, runCommand, fetch, jetbrainsSearchRoots? }` built in `src/cli/main.ts`; library callers inject their own |
+| Environment access | `RuntimeContext` `{ cwd, env, platform, homeDir, runCommand, fetch, jetbrainsSearchRoots? }` defined with `createRuntimeContext()` in `src/utils/runtime-context.ts`, built in `src/cli/main.ts`; library callers inject their own |
 
 ## Exit codes
 
@@ -77,7 +78,7 @@ TypeScript 6 (ESM, `nodenext`) · Node `node:` built-ins + global `fetch` only �
 1. **Meaningful names only.** No single-letter or cryptic identifiers, loop indices included (`for (const extension of extensions)`, `extensionIndex`, never `i`, `e`, `x`).
 2. **Relative imports use the `.ts` extension** (`import { runCommand } from "../utils/exec.ts";`). `tsc` rewrites them to `.js` on build; Node runs `scripts/*.ts` directly by type stripping. No path aliases.
 3. **No barrel files** except `src/index.ts`. Import from the source module.
-4. **`type` for internal shapes; `interface` only for public API types** exported from `src/index.ts`.
+4. **`type` only, never `interface`** — internal shapes and the public API types exported from `src/index.ts` alike.
 5. **Private helpers stay in the file that uses them.** Split files by purpose; only generic, domain-free code goes in `src/utils/`.
 6. **Erasable syntax only** — no `enum`, `namespace`, or constructor parameter properties (`erasableSyntaxOnly` is on).
 7. **Only `node:` built-ins and global `fetch` at runtime**, plus `zod`. No new runtime dependency.

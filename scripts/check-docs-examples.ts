@@ -23,22 +23,23 @@ function normalizeLineEndings(text: string): string {
   return text.replaceAll("\r\n", "\n");
 }
 
+function describeLine(line: string | undefined): string {
+  return JSON.stringify(line ?? "<end of output>");
+}
+
 function firstDifference(label: string, expected: string, actual: string): string {
   const expectedLines = expected.split("\n");
   const actualLines = actual.split("\n");
   const lineCount = Math.max(expectedLines.length, actualLines.length);
   for (let lineIndex = 0; lineIndex < lineCount; lineIndex++) {
     if (expectedLines[lineIndex] !== actualLines[lineIndex]) {
-      return `${label}: line ${lineIndex + 1} differs\n  expected: ${JSON.stringify(expectedLines[lineIndex] ?? "<end of output>")}\n  actual:   ${JSON.stringify(actualLines[lineIndex] ?? "<end of output>")}`;
+      return `${label}: line ${lineIndex + 1} differs\n  expected: ${describeLine(expectedLines[lineIndex])}\n  actual:   ${describeLine(actualLines[lineIndex])}`;
     }
   }
   return `${label}: output differs`;
 }
 
-async function readmeArguments(goldenName: string): Promise<string[]> {
-  const readmeLines = normalizeLineEndings(
-    await readFile(path.join(rootDirectory, "README.md"), "utf8"),
-  ).split("\n");
+function readmeInvocation(readmeLines: string[], goldenName: string): string {
   const markerIndex = readmeLines.indexOf(`<!-- example: docs/examples/${goldenName} -->`);
   if (markerIndex === -1) throw new Error(`README.md has no example marker for ${goldenName}`);
   const openingIndex = readmeLines.findIndex(
@@ -48,6 +49,14 @@ async function readmeArguments(goldenName: string): Promise<string[]> {
   if (openingIndex === -1 || invocation === undefined) {
     throw new Error(`README.md has no sh invocation block for ${goldenName}`);
   }
+  return invocation;
+}
+
+async function readmeArguments(goldenName: string): Promise<string[]> {
+  const readmeLines = normalizeLineEndings(
+    await readFile(path.join(rootDirectory, "README.md"), "utf8"),
+  ).split("\n");
+  const invocation = readmeInvocation(readmeLines, goldenName);
   const [programName, ...cliArguments] = invocation.trim().split(/\s+/);
   if (programName !== "extensure") {
     throw new Error(`README.md invocation for ${goldenName} does not start with 'extensure'`);
@@ -139,17 +148,18 @@ async function listGoldens(): Promise<string[]> {
   return (await readdir(examplesDirectory)).filter((name) => name.endsWith(".txt")).toSorted();
 }
 
+function wasRejected(listing: ListingResult, expectedLine: (line: string) => boolean): boolean {
+  return listing.exitCode === 1 && listing.stderrLines.some(expectedLine);
+}
+
 async function runSelfTest(): Promise<number> {
   const problems: string[] = [];
   const unregistered = checkListing([...(await listGoldens()), "99-unregistered.txt"]);
-  if (
-    unregistered.exitCode !== 1 ||
-    !unregistered.stderrLines.some((line) => line.includes("99-unregistered.txt"))
-  ) {
+  if (!wasRejected(unregistered, (line) => line.includes("99-unregistered.txt"))) {
     problems.push("self-test: an unregistered golden (99-unregistered.txt) passed unexpectedly");
   }
   const empty = checkListing([]);
-  if (empty.exitCode !== 1 || !empty.stderrLines.includes("docs examples: no goldens found")) {
+  if (!wasRejected(empty, (line) => line === "docs examples: no goldens found")) {
     problems.push("self-test: an empty listing passed unexpectedly");
   }
   if (problems.length > 0) {
@@ -160,6 +170,19 @@ async function runSelfTest(): Promise<number> {
   return 0;
 }
 
+async function runExamples(goldenNames: string[]): Promise<string[]> {
+  const failures: string[] = [];
+  for (const goldenName of goldenNames) {
+    const runner = exampleRunners[goldenName];
+    if (runner === undefined) continue;
+    const goldenText = normalizeLineEndings(
+      await readFile(path.join(examplesDirectory, goldenName), "utf8"),
+    );
+    failures.push(...(await runner(goldenName, goldenText)));
+  }
+  return failures;
+}
+
 async function runGoldens(): Promise<number> {
   const goldenNames = await listGoldens();
   const listing = checkListing(goldenNames);
@@ -167,14 +190,7 @@ async function runGoldens(): Promise<number> {
     process.stderr.write(`${listing.stderrLines.join("\n")}\n`);
     return listing.exitCode;
   }
-  const failures: string[] = [];
-  for (const goldenName of goldenNames) {
-    const runner = exampleRunners[goldenName];
-    const goldenText = normalizeLineEndings(
-      await readFile(path.join(examplesDirectory, goldenName), "utf8"),
-    );
-    if (runner !== undefined) failures.push(...(await runner(goldenName, goldenText)));
-  }
+  const failures = await runExamples(goldenNames);
   if (failures.length > 0) {
     process.stderr.write(`${failures.join("\n")}\n`);
     return 1;

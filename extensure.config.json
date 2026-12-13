@@ -5,20 +5,12 @@
     "vscode": {
       "required": [
         {
-          "id": "cedricverlinden.cursor-dark",
-          "minVersion": "2.2.0"
-        },
-        {
           "id": "fallow-rs.fallow-vscode",
           "minVersion": "3.57.0"
         },
         {
           "id": "github.vscode-github-actions",
           "minVersion": "0.32.3"
-        },
-        {
-          "id": "leonardssh.vscord",
-          "minVersion": "5.3.12"
         },
         {
           "id": "oxc.oxc-vscode",

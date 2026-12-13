@@ -1,5 +1,4 @@
-import type { CheckReport, RuleResult } from "../core/check.ts";
-import type { InstallReport } from "../core/install.ts";
+import type { CheckReport, InstallReport, RuleResult } from "../core/types.ts";
 import type { EditorInstallation, InstallOutcome } from "../editors/types.ts";
 import { redactUrl } from "../utils/url.ts";
 
@@ -48,12 +47,19 @@ function renderStatus(
   return `${word}${padding}`;
 }
 
+function describeInstallation(installation: EditorInstallation): string {
+  return `${installation.name} ${installation.version}`;
+}
+
+// " <prefix><value><suffix>" when the value is present, else nothing.
+function optionalPart(value: string | null | undefined, prefix: string, suffix = ""): string {
+  return value === undefined || value === null ? "" : ` ${prefix}${value}${suffix}`;
+}
+
 function renderResultLine(result: RuleResult, options: RenderOptions): string {
-  const { installation } = result;
-  const installedPart =
-    result.installedVersion === undefined ? "" : ` (installed ${result.installedVersion})`;
-  const reasonPart = result.reason === undefined ? "" : ` [${result.reason}]`;
-  return `${renderStatus(result.status, options)}${result.ruleId} — ${installation.name} ${installation.version}${installedPart}${reasonPart}`;
+  const installedPart = optionalPart(result.installedVersion, "(installed ", ")");
+  const reasonPart = optionalPart(result.reason, "[", "]");
+  return `${renderStatus(result.status, options)}${result.ruleId} — ${describeInstallation(result.installation)}${installedPart}${reasonPart}`;
 }
 
 export function renderCheckHuman(report: CheckReport, options: RenderOptions): string {
@@ -73,9 +79,8 @@ function renderOutcomeLine(outcome: InstallOutcome, options: RenderOptions): str
       ? RESTART_REQUIRED_TEXT
       : outcome.status;
   const statusPart = renderStatus(outcome.status, options, INSTALL_STATUS_COLUMN_WIDTH, label);
-  const { installation } = outcome;
-  const viaPart = outcome.source === null ? "" : ` via ${outcome.source}`;
-  return `${statusPart}${outcome.ruleId} — ${installation.name} ${installation.version}${viaPart}`;
+  const viaPart = optionalPart(outcome.source, "via ");
+  return `${statusPart}${outcome.ruleId} — ${describeInstallation(outcome.installation)}${viaPart}`;
 }
 
 export function renderInstallHuman(report: InstallReport, options: RenderOptions): string {
@@ -89,15 +94,14 @@ export function renderInstallHuman(report: InstallReport, options: RenderOptions
 
 // One stderr line per failed attempt; any URL in it is redacted.
 export function renderInstallDiagnostics(report: InstallReport): string {
-  const lines: string[] = [];
-  for (const outcome of report.outcomes) {
-    for (const attempt of outcome.attempts) {
-      if (attempt.error === undefined) continue;
-      const line = `extensure: ${outcome.ruleId}: ${attempt.source}: ${attempt.error}`;
-      lines.push(line.replace(urlPattern, (url) => renderDiagnosticUrl(url)));
-    }
-  }
-  return lines.map((line) => `${line}\n`).join("");
+  return report.outcomes
+    .flatMap((outcome) =>
+      outcome.attempts
+        .filter((attempt) => attempt.error !== undefined)
+        .map((attempt) => `extensure: ${outcome.ruleId}: ${attempt.source}: ${attempt.error}`),
+    )
+    .map((line) => `${line.replace(urlPattern, (url) => renderDiagnosticUrl(url))}\n`)
+    .join("");
 }
 
 export function renderEditorsHuman(installations: EditorInstallation[]): string {
@@ -105,7 +109,7 @@ export function renderEditorsHuman(installations: EditorInstallation[]): string 
     [
       installation.family,
       installation.kind,
-      `${installation.name} ${installation.version}`,
+      describeInstallation(installation),
       installation.cliPath ?? installation.pluginsDir ?? "",
     ].join("  "),
   );

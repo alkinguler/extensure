@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
-import os from "node:os";
 import { parseArgs } from "node:util";
 
 import { ConfigError, EnvironmentError, UsageError } from "../config/errors.ts";
 import type { EditorFamily } from "../editors/types.ts";
-import { runCommand } from "../utils/exec.ts";
-import { toSupportedPlatform } from "../utils/platform.ts";
-import type { RuntimeContext } from "../utils/platform.ts";
+import { hasStringFields } from "../utils/guards.ts";
+import { createRuntimeContext } from "../utils/runtime-context.ts";
+import type { RuntimeContext } from "../utils/runtime-context.ts";
 import { runCheckCommand } from "./commands/check.ts";
 import { runEditorsCommand } from "./commands/editors.ts";
 import { runInitCommand } from "./commands/init.ts";
@@ -24,7 +23,14 @@ type OutputState = { json: boolean };
 
 type OptionSpec = { type: "string" | "boolean"; short?: string };
 type OptionTable = Record<string, OptionSpec>;
-type CommandName = "check" | "install" | "init" | "editors";
+type FlagValues = Record<string, string | boolean | undefined>;
+type ParsedTokens = { values: FlagValues; positionals: string[] };
+
+// One CLI command: the flags it accepts and how its validated flags start it.
+type CommandDefinition = {
+  options: OptionTable;
+  run: (flags: FlagValues, io: CliIo, context: RuntimeContext) => Promise<number>;
+};
 
 const HELP_LINES: readonly string[] = [
   "extensure - check and install the editor extensions your team agreed on",
@@ -74,26 +80,8 @@ const globalOptions: OptionTable = {
   version: { type: "boolean", short: "v" },
 };
 
-const commandOptions: Record<CommandName, OptionTable> = {
-  check: {
-    config: { type: "string" },
-    json: { type: "boolean" },
-    offline: { type: "boolean" },
-  },
-  install: {
-    config: { type: "string" },
-    json: { type: "boolean" },
-    offline: { type: "boolean" },
-    "dry-run": { type: "boolean" },
-  },
-  init: {
-    editors: { type: "string" },
-    force: { type: "boolean" },
-  },
-  editors: {
-    json: { type: "boolean" },
-  },
-};
+const CONFIG_OPTION: OptionSpec = { type: "string" };
+const BOOLEAN_OPTION: OptionSpec = { type: "boolean" };
 
 const allowedEditorFamilies: ReadonlySet<string> = new Set<EditorFamily>(["vscode", "jetbrains"]);
 
@@ -113,8 +101,64 @@ function parseEditorFamilies(value: string | boolean | undefined): EditorFamily[
   return families;
 }
 
-function isCommandName(name: string): name is CommandName {
-  return Object.hasOwn(commandOptions, name);
+function stringFlag(value: string | boolean | undefined): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
+// Flag values are validated before a command runs, so a bad value is always exit 2.
+const COMMANDS: Readonly<Record<string, CommandDefinition>> = {
+  check: {
+    options: { config: CONFIG_OPTION, json: BOOLEAN_OPTION, offline: BOOLEAN_OPTION },
+    run: (flags, io, context) =>
+      runCheckCommand(
+        {
+          configPath: stringFlag(flags.config),
+          offline: flags.offline === true,
+          json: flags.json === true,
+        },
+        io,
+        context,
+      ),
+  },
+  install: {
+    options: {
+      config: CONFIG_OPTION,
+      json: BOOLEAN_OPTION,
+      offline: BOOLEAN_OPTION,
+      "dry-run": BOOLEAN_OPTION,
+    },
+    run: (flags, io, context) =>
+      runInstallCommand(
+        {
+          configPath: stringFlag(flags.config),
+          offline: flags.offline === true,
+          dryRun: flags["dry-run"] === true,
+          json: flags.json === true,
+        },
+        io,
+        context,
+      ),
+  },
+  init: {
+    options: { editors: { type: "string" }, force: BOOLEAN_OPTION },
+    run: (flags, io, context) =>
+      runInitCommand(
+        { editors: parseEditorFamilies(flags.editors), force: flags.force === true },
+        io,
+        context,
+      ),
+  },
+  editors: {
+    options: { json: BOOLEAN_OPTION },
+    run: (flags, io, context) => runEditorsCommand({ json: flags.json === true }, io, context),
+  },
+};
+
+function findCommand(name: string): CommandDefinition {
+  if (!Object.hasOwn(COMMANDS, name)) {
+    throw new UsageError(`unknown command '${name}'`);
+  }
+  return COMMANDS[name];
 }
 
 function findOption(optionName: string, allowed: OptionTable): OptionSpec | undefined {
@@ -126,84 +170,96 @@ function findOption(optionName: string, allowed: OptionTable): OptionSpec | unde
   return Object.values(allowed).find((spec) => spec.short === shortName);
 }
 
+function isOptionValue(token: string | undefined): boolean {
+  return token !== undefined && !token.startsWith("-");
+}
+
+function assertValidOption(
+  token: string,
+  nextToken: string | undefined,
+  allowed: OptionTable,
+): void {
+  const equalsIndex = token.indexOf("=");
+  const hasInlineValue = equalsIndex !== -1;
+  const optionName = hasInlineValue ? token.slice(0, equalsIndex) : token;
+  const spec = findOption(optionName, allowed);
+  if (spec === undefined) {
+    throw new UsageError(`unknown option '${optionName}'`);
+  }
+  if (spec.type === "boolean" && hasInlineValue) {
+    throw new UsageError(`option '${optionName}' does not take a value`);
+  }
+  if (spec.type === "string" && !hasInlineValue && !isOptionValue(nextToken)) {
+    throw new UsageError(`option '${optionName}' requires a value`);
+  }
+}
+
 function assertValidOptions(tokens: string[], allowed: OptionTable): void {
   for (const [tokenIndex, token] of tokens.entries()) {
     if (token === "--") return;
     if (!token.startsWith("-") || token === "-") continue;
-    const equalsIndex = token.indexOf("=");
-    const hasInlineValue = equalsIndex !== -1;
-    const optionName = hasInlineValue ? token.slice(0, equalsIndex) : token;
-    const spec = findOption(optionName, allowed);
-    if (spec === undefined) {
-      throw new UsageError(`unknown option '${optionName}'`);
-    }
-    if (spec.type === "boolean" && hasInlineValue) {
-      throw new UsageError(`option '${optionName}' does not take a value`);
-    }
-    if (spec.type === "string" && !hasInlineValue) {
-      const nextToken = tokens[tokenIndex + 1];
-      if (nextToken === undefined || nextToken.startsWith("-")) {
-        throw new UsageError(`option '${optionName}' requires a value`);
-      }
-    }
+    assertValidOption(token, tokens[tokenIndex + 1], allowed);
   }
 }
-
-type ParsedTokens = { values: Record<string, string | boolean | undefined>; positionals: string[] };
 
 function parseTokens(tokens: string[], allowed: OptionTable): ParsedTokens {
   assertValidOptions(tokens, allowed);
+  let parsed: ParsedTokens;
   try {
-    const parsed = parseArgs({
-      args: tokens,
-      options: allowed,
-      allowPositionals: true,
-      strict: true,
-    });
-    return { values: parsed.values, positionals: parsed.positionals };
+    parsed = parseArgs({ args: tokens, options: allowed, allowPositionals: true, strict: true });
   } catch {
     throw new UsageError("could not parse the arguments");
   }
-}
-
-function hasStringVersion(value: unknown): value is { version: string } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "version" in value &&
-    typeof value.version === "string"
-  );
+  if (parsed.positionals.length > 0) {
+    throw new UsageError(`unexpected argument '${parsed.positionals[0]}'`);
+  }
+  return parsed;
 }
 
 async function readPackageVersion(): Promise<string> {
   const manifestText = await readFile(new URL("../../package.json", import.meta.url), "utf8");
   const manifest: unknown = JSON.parse(manifestText);
-  if (!hasStringVersion(manifest)) {
+  if (!hasStringFields(manifest, ["version"])) {
     throw new Error("package.json has no string version");
   }
   return manifest.version;
 }
 
-// The single error → exit-code mapping. A usage error never writes to stdout, even with --json;
-// config (3) and environment (4) errors add the §5 JSON error envelope on stdout under --json.
-export function reportError(error: unknown, io: CliIo, json = false): number {
-  if (error instanceof UsageError) {
-    io.stderr(`extensure: ${error.message}\nRun 'extensure --help' for usage.\n`);
-    return 2;
+function reportUsageError(error: UsageError, io: CliIo): number {
+  io.stderr(`extensure: ${error.message}\nRun 'extensure --help' for usage.\n`);
+  return 2;
+}
+
+// Config (3) and environment (4) errors add the §5 JSON error envelope on stdout under --json.
+function reportExpectedError(
+  error: ConfigError | EnvironmentError,
+  io: CliIo,
+  json: boolean,
+): number {
+  io.stderr(`extensure: ${error.message}\n`);
+  if (json) {
+    io.stdout(renderJson({ ok: false, error: { code: error.code, message: error.message } }));
   }
-  if (error instanceof ConfigError || error instanceof EnvironmentError) {
-    io.stderr(`extensure: ${error.message}\n`);
-    if (json) {
-      io.stdout(renderJson({ ok: false, error: { code: error.code, message: error.message } }));
-    }
-    return error instanceof ConfigError ? 3 : 4;
-  }
+  return error instanceof ConfigError ? 3 : 4;
+}
+
+function reportInternalError(error: unknown, io: CliIo): number {
   const message = error instanceof Error ? error.message : String(error);
   io.stderr(`extensure: internal error: ${message}\n`);
   return 1;
 }
 
-async function writeHelpOrVersion(values: ParsedTokens["values"], io: CliIo): Promise<boolean> {
+// The single error → exit-code mapping. A usage error never writes to stdout, even with --json.
+export function reportError(error: unknown, io: CliIo, json = false): number {
+  if (error instanceof UsageError) return reportUsageError(error, io);
+  if (error instanceof ConfigError || error instanceof EnvironmentError) {
+    return reportExpectedError(error, io, json);
+  }
+  return reportInternalError(error, io);
+}
+
+// Returns true when --help or --version was answered, so nothing else should run.
+async function writeHelpOrVersion(values: FlagValues, io: CliIo): Promise<boolean> {
   if (values.help === true) {
     io.stdout(HELP_TEXT);
     return true;
@@ -221,62 +277,20 @@ async function runMain(
   context: RuntimeContext,
   outputState: OutputState,
 ): Promise<number> {
-  if (argv.length === 0) {
+  const [firstToken, ...remainingTokens] = argv;
+  if (firstToken === undefined) {
     io.stdout(HELP_TEXT);
     return 0;
   }
-  const [firstToken, ...remainingTokens] = argv;
   if (firstToken.startsWith("-")) {
-    const { values, positionals } = parseTokens(argv, globalOptions);
-    if (positionals.length > 0) {
-      throw new UsageError(`unexpected argument '${positionals[0]}'`);
-    }
-    await writeHelpOrVersion(values, io);
+    await writeHelpOrVersion(parseTokens(argv, globalOptions).values, io);
     return 0;
   }
-  if (!isCommandName(firstToken)) {
-    throw new UsageError(`unknown command '${firstToken}'`);
-  }
-  const command = firstToken;
-  const { values, positionals } = parseTokens(remainingTokens, {
-    ...globalOptions,
-    ...commandOptions[command],
-  });
-  if (positionals.length > 0) {
-    throw new UsageError(`unexpected argument '${positionals[0]}'`);
-  }
+  const command = findCommand(firstToken);
+  const { values } = parseTokens(remainingTokens, { ...globalOptions, ...command.options });
   if (await writeHelpOrVersion(values, io)) return 0;
-  // Flag values are validated before any detection or file access, so a bad value is always exit 2.
-  const editorFamilies = parseEditorFamilies(command === "init" ? values.editors : undefined);
-  const json = values.json === true;
-  outputState.json = json;
-  const configPath = typeof values.config === "string" ? values.config : undefined;
-  const offline = values.offline === true;
-  if (command === "check") {
-    return runCheckCommand({ configPath, offline, json }, io, context);
-  }
-  if (command === "install") {
-    const dryRun = values["dry-run"] === true;
-    return runInstallCommand({ configPath, offline, dryRun, json }, io, context);
-  }
-  if (command === "init") {
-    return runInitCommand({ editors: editorFamilies, force: values.force === true }, io, context);
-  }
-  return runEditorsCommand({ json }, io, context);
-}
-
-function completeContext(context: Partial<RuntimeContext>): RuntimeContext {
-  return {
-    cwd: context.cwd ?? process.cwd(),
-    env: context.env ?? process.env,
-    platform: context.platform ?? toSupportedPlatform(process.platform),
-    homeDir: context.homeDir ?? os.homedir(),
-    runCommand: context.runCommand ?? runCommand,
-    fetch: context.fetch ?? ((input, init) => globalThis.fetch(input, init)),
-    ...(context.jetbrainsSearchRoots === undefined
-      ? {}
-      : { jetbrainsSearchRoots: context.jetbrainsSearchRoots }),
-  };
+  outputState.json = values.json === true;
+  return command.run(values, io, context);
 }
 
 export async function runCli(
@@ -286,7 +300,7 @@ export async function runCli(
 ): Promise<number> {
   const outputState: OutputState = { json: false };
   try {
-    return await runMain(argv, io, completeContext(context), outputState);
+    return await runMain(argv, io, createRuntimeContext(context), outputState);
   } catch (error) {
     return reportError(error, io, outputState.json);
   }

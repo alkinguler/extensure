@@ -1,10 +1,10 @@
 import type { SourceKind } from "../config/schema.ts";
 import type { InstallArtifact } from "../sources/types.ts";
-import type { RuntimeContext } from "../utils/platform.ts";
+import type { RuntimeContext } from "../utils/runtime-context.ts";
 
 export type EditorFamily = "vscode" | "jetbrains";
 
-export interface EditorInstallation {
+export type EditorInstallation = {
   family: EditorFamily;
   kind: string;
   name: string;
@@ -13,7 +13,7 @@ export interface EditorInstallation {
   pluginsDir?: string;
   productCode?: string;
   buildNumber?: string;
-}
+};
 
 export type InstalledExtension = { id: string; version: string; bundled?: boolean };
 

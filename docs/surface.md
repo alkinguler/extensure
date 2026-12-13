@@ -22,17 +22,17 @@ changes only through the policy in `VERSIONING.md`.
 
 ## Type exports
 
-| Name                 | Module                  | Kind                                                  |
-| -------------------- | ----------------------- | ----------------------------------------------------- |
-| `ExtensureConfig`    | `src/config/schema.ts`  | type alias of `z.infer<typeof configSchema>`          |
-| `SourceKind`         | `src/config/schema.ts`  | union alias `"marketplace" \| "registry" \| "folder"` |
-| `CheckOptions`       | `src/core/check.ts`     | interface                                             |
-| `CheckReport`        | `src/core/check.ts`     | interface                                             |
-| `RuleResult`         | `src/core/check.ts`     | interface                                             |
-| `InstallOptions`     | `src/core/install.ts`   | interface                                             |
-| `InstallReport`      | `src/core/install.ts`   | interface                                             |
-| `EditorInstallation` | `src/editors/types.ts`  | interface                                             |
-| `RuntimeContext`     | `src/utils/platform.ts` | interface                                             |
+| Name                 | Module                         | Kind                                                  |
+| -------------------- | ------------------------------ | ----------------------------------------------------- |
+| `ExtensureConfig`    | `src/config/schema.ts`         | type alias of `z.infer<typeof configSchema>`          |
+| `SourceKind`         | `src/config/schema.ts`         | union alias `"marketplace" \| "registry" \| "folder"` |
+| `CheckOptions`       | `src/core/types.ts`            | object type alias                                     |
+| `CheckReport`        | `src/core/types.ts`            | object type alias                                     |
+| `RuleResult`         | `src/core/types.ts`            | object type alias                                     |
+| `InstallOptions`     | `src/core/types.ts`            | object type alias                                     |
+| `InstallReport`      | `src/core/types.ts`            | object type alias                                     |
+| `EditorInstallation` | `src/editors/types.ts`         | object type alias                                     |
+| `RuntimeContext`     | `src/utils/runtime-context.ts` | object type alias                                     |
 
 ## Commands
 

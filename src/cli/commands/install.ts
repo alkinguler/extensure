@@ -1,5 +1,5 @@
 import { install } from "../../core/install.ts";
-import type { RuntimeContext } from "../../utils/platform.ts";
+import type { RuntimeContext } from "../../utils/runtime-context.ts";
 import type { CliIo } from "../main.ts";
 import { renderInstallDiagnostics, renderInstallHuman, renderJson, useColor } from "../output.ts";
 

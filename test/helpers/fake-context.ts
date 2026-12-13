@@ -1,5 +1,5 @@
 import type { CommandResult, RunCommand } from "../../src/utils/exec.ts";
-import type { RuntimeContext } from "../../src/utils/platform.ts";
+import type { RuntimeContext } from "../../src/utils/runtime-context.ts";
 
 export type FakeCommandTable = Record<
   string,

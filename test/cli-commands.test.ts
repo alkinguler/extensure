@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { runCli } from "../src/cli/main.ts";
 import type { CliIo } from "../src/cli/main.ts";
 import { loadConfig } from "../src/config/load.ts";
-import type { RuntimeContext } from "../src/utils/platform.ts";
+import type { RuntimeContext } from "../src/utils/runtime-context.ts";
 import { commandKey, createFakeContext } from "./helpers/fake-context.ts";
 import type { FakeCommandTable, FakeRunner } from "./helpers/fake-context.ts";
 import { createZip } from "./helpers/zip-writer.ts";

@@ -1,46 +1,39 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { readPluginArchiveDescriptor, readPluginDescriptor } from "../editors/jetbrains/plugins.ts";
+import { readPluginFileDescriptor } from "../editors/jetbrains/plugins.ts";
+import type { EditorFamily } from "../editors/types.ts";
+import { hasStringFields, maxBy } from "../utils/guards.ts";
 import { readZipEntry } from "../utils/zip.ts";
 import type { Source, SourceRequest, SourceResolution } from "./types.ts";
 
 type FolderCandidate = { filePath: string; id: string; version: string };
 
-const VSIX_MANIFEST_ENTRY = "extension/package.json";
+type CandidateReader = (filePath: string, archive: Buffer) => FolderCandidate | undefined;
 
-function hasStringFields(
-  value: unknown,
-): value is { publisher: string; name: string; version: string } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "publisher" in value &&
-    typeof value.publisher === "string" &&
-    "name" in value &&
-    typeof value.name === "string" &&
-    "version" in value &&
-    typeof value.version === "string"
-  );
-}
+const VSIX_MANIFEST_ENTRY = "extension/package.json";
 
 function readVsixCandidate(filePath: string, archive: Buffer): FolderCandidate | undefined {
   const manifestBytes = readZipEntry(archive, VSIX_MANIFEST_ENTRY);
   if (manifestBytes === undefined) return undefined;
   const manifest: unknown = JSON.parse(manifestBytes.toString("utf8"));
-  if (!hasStringFields(manifest)) return undefined;
+  if (!hasStringFields(manifest, ["publisher", "name", "version"])) return undefined;
   return { filePath, id: `${manifest.publisher}.${manifest.name}`, version: manifest.version };
 }
 
-function readJetBrainsCandidate(
-  filePath: string,
-  archive: Buffer,
-  fileExtension: string,
-): FolderCandidate | undefined {
-  const descriptor =
-    fileExtension === ".zip" ? readPluginArchiveDescriptor(archive) : readPluginDescriptor(archive);
+function readJetBrainsCandidate(filePath: string, archive: Buffer): FolderCandidate | undefined {
+  const descriptor = readPluginFileDescriptor(filePath, archive);
   return descriptor === null ? undefined : { filePath, ...descriptor };
 }
+
+// Which file extensions each editor family installs from, and how each one is read.
+const CANDIDATE_READERS: Readonly<Record<EditorFamily, ReadonlyMap<string, CandidateReader>>> = {
+  vscode: new Map([[".vsix", readVsixCandidate]]),
+  jetbrains: new Map([
+    [".zip", readJetBrainsCandidate],
+    [".jar", readJetBrainsCandidate],
+  ]),
+};
 
 async function listFolderFiles(folderPath: string): Promise<string[]> {
   try {
@@ -52,50 +45,60 @@ async function listFolderFiles(folderPath: string): Promise<string[]> {
 }
 
 async function readCandidate(
-  request: SourceRequest,
+  family: EditorFamily,
   folderPath: string,
   fileName: string,
 ): Promise<FolderCandidate | undefined> {
-  const fileExtension = path.extname(fileName).toLowerCase();
-  const family = request.installation.family;
-  const isVscodeArchive = family === "vscode" && fileExtension === ".vsix";
-  const isJetBrainsArchive =
-    family === "jetbrains" && (fileExtension === ".zip" || fileExtension === ".jar");
-  if (!isVscodeArchive && !isJetBrainsArchive) return undefined;
+  const readCandidateFile = CANDIDATE_READERS[family].get(path.extname(fileName).toLowerCase());
+  if (readCandidateFile === undefined) return undefined;
   const filePath = path.resolve(folderPath, fileName);
   try {
-    const archive = await readFile(filePath);
-    return isVscodeArchive
-      ? readVsixCandidate(filePath, archive)
-      : readJetBrainsCandidate(filePath, archive, fileExtension);
+    return readCandidateFile(filePath, await readFile(filePath));
   } catch {
     // An unreadable file or a corrupt archive is skipped, never thrown out of resolve.
     return undefined;
   }
 }
 
+async function readCandidates(
+  family: EditorFamily,
+  folderPath: string,
+): Promise<FolderCandidate[]> {
+  const candidates: FolderCandidate[] = [];
+  for (const fileName of await listFolderFiles(folderPath)) {
+    const candidate = await readCandidate(family, folderPath, fileName);
+    if (candidate !== undefined) candidates.push(candidate);
+  }
+  return candidates;
+}
+
+// VS Code ids are case-insensitive; JetBrains plugin ids are not.
 function matchesRule(request: SourceRequest, candidateId: string): boolean {
   return request.installation.family === "vscode"
     ? candidateId.toLowerCase() === request.ruleId.toLowerCase()
     : candidateId === request.ruleId;
 }
 
+function newestMatchingCandidate(
+  candidates: FolderCandidate[],
+  request: SourceRequest,
+): FolderCandidate | undefined {
+  const { versionPolicy } = request;
+  const matchingCandidates = candidates.filter(
+    (candidate) =>
+      matchesRule(request, candidate.id) &&
+      versionPolicy.satisfiesMinVersion(candidate.version, request.minVersion),
+  );
+  return maxBy(matchingCandidates, (left, right) =>
+    versionPolicy.compare(left.version, right.version),
+  );
+}
+
 async function resolveFromFolder(request: SourceRequest): Promise<SourceResolution> {
   const folderPath = request.config.folderPath;
   if (folderPath === undefined) return { found: false, error: "not-found" };
-  const { versionPolicy } = request;
-  let bestCandidate: FolderCandidate | undefined;
-  for (const fileName of await listFolderFiles(folderPath)) {
-    const candidate = await readCandidate(request, folderPath, fileName);
-    if (candidate === undefined || !matchesRule(request, candidate.id)) continue;
-    if (!versionPolicy.satisfiesMinVersion(candidate.version, request.minVersion)) continue;
-    if (
-      bestCandidate === undefined ||
-      versionPolicy.compare(candidate.version, bestCandidate.version) > 0
-    ) {
-      bestCandidate = candidate;
-    }
-  }
+  const candidates = await readCandidates(request.installation.family, folderPath);
+  const bestCandidate = newestMatchingCandidate(candidates, request);
   if (bestCandidate === undefined) return { found: false, error: "not-found" };
   return {
     found: true,

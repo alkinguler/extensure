@@ -1,35 +1,18 @@
-import path from "node:path";
-
 import { loadConfig } from "../config/load.ts";
 import { DEFAULT_SOURCES } from "../config/schema.ts";
 import type { ExtensureConfig, SourceKind } from "../config/schema.ts";
 import { defaultRegistry } from "../editors/registry.ts";
 import type { AdapterRegistry } from "../editors/registry.ts";
-import type { EditorInstallation, InstallAttempt, InstallOutcome } from "../editors/types.ts";
+import type { InstallAttempt, InstallOutcome } from "../editors/types.ts";
 import { folderSource } from "../sources/folder.ts";
 import { marketplaceSource } from "../sources/marketplace.ts";
 import { registrySource } from "../sources/registry.ts";
 import type { ResolvedSourceConfig, Source, VersionPolicy } from "../sources/types.ts";
-import { createRuntimeContext } from "../utils/platform.ts";
-import type { RuntimeContext } from "../utils/platform.ts";
-import { runCheck } from "./check.ts";
-import type { RuleResult } from "./check.ts";
+import { createRuntimeContext } from "../utils/runtime-context.ts";
+import type { RuntimeContext } from "../utils/runtime-context.ts";
+import { needsNoAction, runCheck } from "./check.ts";
+import type { InstallOptions, InstallReport, RuleResult } from "./types.ts";
 import { checkMinVersion, compareVersions, parseVersion } from "./version.ts";
-
-export interface InstallOptions {
-  configPath?: string;
-  offline?: boolean;
-  dryRun?: boolean;
-  context?: Partial<RuntimeContext>;
-}
-
-export interface InstallReport {
-  configPath: string;
-  dryRun: boolean;
-  installations: EditorInstallation[];
-  outcomes: InstallOutcome[];
-  ok: boolean;
-}
 
 type InstallPlan = {
   config: ExtensureConfig;
@@ -41,6 +24,10 @@ type InstallPlan = {
   offline: boolean;
   dryRun: boolean;
 };
+
+type SourceRun =
+  | { installed: true; restartRequired: boolean }
+  | { installed: false; attempts: InstallAttempt[] };
 
 const SOURCES: Record<SourceKind, Source> = {
   marketplace: marketplaceSource,
@@ -59,16 +46,17 @@ function buildVersionPolicy(): VersionPolicy {
   };
 }
 
-function buildOutcome(
-  result: RuleResult,
-  fields: Pick<InstallOutcome, "source" | "status" | "restartRequired" | "attempts">,
-): InstallOutcome {
+type OutcomeFields = Pick<InstallOutcome, "source" | "status" | "attempts"> & {
+  restartRequired?: boolean;
+};
+
+function buildOutcome(result: RuleResult, fields: OutcomeFields): InstallOutcome {
   return {
     ruleId: result.ruleId,
     installation: result.installation,
     source: fields.source,
     status: fields.status,
-    restartRequired: fields.restartRequired,
+    restartRequired: fields.restartRequired ?? false,
     attempts: fields.attempts,
   };
 }
@@ -78,84 +66,118 @@ function minVersionFor(config: ExtensureConfig, result: RuleResult): string | un
   return rules.find((rule) => rule.id === result.ruleId)?.minVersion;
 }
 
-async function installRule(result: RuleResult, plan: InstallPlan): Promise<InstallOutcome> {
-  if (result.status === "ok" || result.status === "skipped") {
-    return buildOutcome(result, {
-      source: null,
-      status: result.status === "ok" ? "already-ok" : "skipped",
-      restartRequired: false,
-      attempts: [],
-    });
-  }
+// Why a source cannot be tried for this installation, or undefined when it can.
+function unavailableReason(
+  sourceKind: SourceKind,
+  result: RuleResult,
+  plan: InstallPlan,
+): string | undefined {
+  if (plan.offline && NETWORK_SOURCES.has(sourceKind)) return "offline";
+  const configured = SOURCES[sourceKind].isConfigured(
+    result.installation.family,
+    plan.sourceConfig,
+  );
+  return configured ? undefined : "not-configured";
+}
 
-  const family = result.installation.family;
+async function installFromSource(
+  sourceKind: SourceKind,
+  result: RuleResult,
+  plan: InstallPlan,
+): Promise<SourceRun> {
+  const resolution = await SOURCES[sourceKind].resolve({
+    ruleId: result.ruleId,
+    minVersion: minVersionFor(plan.config, result),
+    installation: result.installation,
+    config: plan.sourceConfig,
+    versionPolicy: plan.versionPolicy,
+    context: plan.context,
+  });
+  if (!resolution.found) {
+    return { installed: false, attempts: [{ source: sourceKind, error: resolution.error }] };
+  }
+  const adapter = plan.registry.get(result.installation.family);
+  if (adapter === undefined) {
+    await resolution.release();
+    return { installed: false, attempts: [{ source: sourceKind, error: "not-supported" }] };
+  }
+  let adapterOutcome: InstallOutcome;
+  try {
+    adapterOutcome = await adapter.install(result.installation, resolution.artifact, plan.context);
+  } finally {
+    await resolution.release();
+  }
+  return adapterOutcome.status === "installed"
+    ? { installed: true, restartRequired: adapterOutcome.restartRequired }
+    : { installed: false, attempts: adapterOutcome.attempts };
+}
+
+// Sources are tried in config order; the first that installs wins, every failure is recorded.
+async function installFromSources(result: RuleResult, plan: InstallPlan): Promise<InstallOutcome> {
   const attempts: InstallAttempt[] = [];
   let lastSourceTried: SourceKind | null = null;
   for (const sourceKind of plan.sourceOrder) {
-    const source = SOURCES[sourceKind];
-    if (plan.offline && NETWORK_SOURCES.has(sourceKind)) {
-      attempts.push({ source: sourceKind, error: "offline" });
+    const reason = unavailableReason(sourceKind, result, plan);
+    if (reason !== undefined) {
+      attempts.push({ source: sourceKind, error: reason });
       continue;
     }
-    if (!source.isConfigured(family, plan.sourceConfig)) {
-      attempts.push({ source: sourceKind, error: "not-configured" });
-      continue;
-    }
-    if (plan.dryRun) {
-      return buildOutcome(result, {
-        source: sourceKind,
-        status: "skipped",
-        restartRequired: false,
-        attempts: [],
-      });
-    }
-
     lastSourceTried = sourceKind;
-    const resolution = await source.resolve({
-      ruleId: result.ruleId,
-      minVersion: minVersionFor(plan.config, result),
-      installation: result.installation,
-      config: plan.sourceConfig,
-      versionPolicy: plan.versionPolicy,
-      context: plan.context,
-    });
-    if (!resolution.found) {
-      attempts.push({ source: sourceKind, error: resolution.error });
-      continue;
-    }
-    const adapter = plan.registry.get(family);
-    if (adapter === undefined) {
-      await resolution.release();
-      attempts.push({ source: sourceKind, error: "not-supported" });
-      continue;
-    }
-    let adapterOutcome: InstallOutcome;
-    try {
-      adapterOutcome = await adapter.install(
-        result.installation,
-        resolution.artifact,
-        plan.context,
-      );
-    } finally {
-      await resolution.release();
-    }
-    if (adapterOutcome.status === "installed") {
+    const sourceRun = await installFromSource(sourceKind, result, plan);
+    if (sourceRun.installed) {
       return buildOutcome(result, {
         source: sourceKind,
         status: "installed",
-        restartRequired: adapterOutcome.restartRequired,
+        restartRequired: sourceRun.restartRequired,
         attempts: [...attempts, { source: sourceKind }],
       });
     }
-    attempts.push(...adapterOutcome.attempts);
+    attempts.push(...sourceRun.attempts);
   }
+  return buildOutcome(result, { source: lastSourceTried, status: "failed", attempts });
+}
 
-  return buildOutcome(result, {
-    source: plan.dryRun ? null : lastSourceTried,
-    status: plan.dryRun ? "skipped" : "failed",
-    restartRequired: false,
-    attempts,
-  });
+// A dry run names the source that would be tried first and touches nothing.
+function dryRunOutcome(result: RuleResult, plan: InstallPlan): InstallOutcome {
+  const unavailable: InstallAttempt[] = [];
+  for (const sourceKind of plan.sourceOrder) {
+    const reason = unavailableReason(sourceKind, result, plan);
+    if (reason === undefined) {
+      return buildOutcome(result, { source: sourceKind, status: "skipped", attempts: [] });
+    }
+    unavailable.push({ source: sourceKind, error: reason });
+  }
+  return buildOutcome(result, { source: null, status: "skipped", attempts: unavailable });
+}
+
+function noActionOutcome(result: RuleResult): InstallOutcome {
+  const status = result.status === "ok" ? "already-ok" : "skipped";
+  return buildOutcome(result, { source: null, status, attempts: [] });
+}
+
+async function installRule(result: RuleResult, plan: InstallPlan): Promise<InstallOutcome> {
+  if (needsNoAction(result)) return noActionOutcome(result);
+  return plan.dryRun ? dryRunOutcome(result, plan) : installFromSources(result, plan);
+}
+
+function buildInstallPlan(
+  config: ExtensureConfig,
+  context: RuntimeContext,
+  modes: { offline: boolean; dryRun: boolean },
+): InstallPlan {
+  return {
+    config,
+    sourceOrder: config.sources ?? DEFAULT_SOURCES,
+    // loadConfig has already resolved config.folder against the config file's directory.
+    sourceConfig: {
+      registry: { ...config.registry },
+      ...(config.folder === undefined ? {} : { folderPath: config.folder }),
+    },
+    versionPolicy: buildVersionPolicy(),
+    registry: defaultRegistry,
+    context,
+    ...modes,
+  };
 }
 
 export async function install(options: InstallOptions = {}): Promise<InstallReport> {
@@ -166,27 +188,11 @@ export async function install(options: InstallOptions = {}): Promise<InstallRepo
     { configPath: options.configPath, offline, context },
     defaultRegistry,
   );
-  const { config, configPath: absoluteConfigPath } = await loadConfig({
+  const { config } = await loadConfig({
     configPath: options.configPath,
     context: { cwd: context.cwd, env: context.env },
   });
-
-  const sourceConfig: ResolvedSourceConfig = {
-    registry: { ...config.registry },
-    ...(config.folder === undefined
-      ? {}
-      : { folderPath: path.resolve(path.dirname(absoluteConfigPath), config.folder) }),
-  };
-  const plan: InstallPlan = {
-    config,
-    sourceOrder: config.sources ?? DEFAULT_SOURCES,
-    sourceConfig,
-    versionPolicy: buildVersionPolicy(),
-    registry: defaultRegistry,
-    context,
-    offline,
-    dryRun,
-  };
+  const plan = buildInstallPlan(config, context, { offline, dryRun });
 
   const outcomes: InstallOutcome[] = [];
   for (const result of checkReport.results) {

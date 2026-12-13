@@ -5,7 +5,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { buildSpawnPlan, runCommand } from "../src/utils/exec.ts";
-import { createRuntimeContext, pathApiFor, pathListSeparator } from "../src/utils/platform.ts";
+import { pathApiFor, pathListSeparator } from "../src/utils/platform.ts";
+import { createRuntimeContext } from "../src/utils/runtime-context.ts";
 import {
   extractZip,
   listZipEntries,

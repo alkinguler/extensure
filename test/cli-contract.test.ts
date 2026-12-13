@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { runCli } from "../src/cli/main.ts";
 import type { CliIo } from "../src/cli/main.ts";
-import type { RuntimeContext } from "../src/utils/platform.ts";
+import type { RuntimeContext } from "../src/utils/runtime-context.ts";
 import { createFakeContext } from "./helpers/fake-context.ts";
 import type { FakeCommandTable } from "./helpers/fake-context.ts";
 

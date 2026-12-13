@@ -147,18 +147,22 @@ async function readWorkflow(file: string): Promise<WorkflowText> {
   }
 }
 
+function assertionFailure(
+  assertion: WorkflowAssertion,
+  workflows: Map<string, WorkflowText>,
+): string | undefined {
+  const workflow = workflows.get(assertion.file);
+  if (workflow === undefined)
+    return `${assertion.file}: ${assertion.description} (file is missing)`;
+  return assertion.check(workflow.lines, workflow.text)
+    ? undefined
+    : `${assertion.file}: ${assertion.description}`;
+}
+
 function runAssertions(workflows: Map<string, WorkflowText>): AssertionRun {
-  const failures: string[] = [];
-  for (const assertion of assertions) {
-    const workflow = workflows.get(assertion.file);
-    if (workflow === undefined) {
-      failures.push(`${assertion.file}: ${assertion.description} (file is missing)`);
-      continue;
-    }
-    if (!assertion.check(workflow.lines, workflow.text)) {
-      failures.push(`${assertion.file}: ${assertion.description}`);
-    }
-  }
+  const failures = assertions
+    .map((assertion) => assertionFailure(assertion, workflows))
+    .filter((failure): failure is string => failure !== undefined);
   return { failures, exitCode: failures.length === 0 ? 0 : 1 };
 }
 
@@ -170,16 +174,16 @@ async function readAllWorkflows(): Promise<Map<string, WorkflowText>> {
   return workflows;
 }
 
+function rejectsNpmInCi(run: AssertionRun): boolean {
+  return run.exitCode === 1 && run.failures.some((failure) => failure.includes(BUN_ONLY_IN_CI));
+}
+
 async function runSelfTest(): Promise<number> {
   const workflows = await readAllWorkflows();
   const ciWorkflow = workflows.get(CI_WORKFLOW);
   const tamperedText = `${ciWorkflow?.text ?? ""}\n- run: npm ci\n`;
   workflows.set(CI_WORKFLOW, toWorkflowText(tamperedText));
-  const tamperedRun = runAssertions(workflows);
-  const rejected =
-    tamperedRun.exitCode === 1 &&
-    tamperedRun.failures.some((failure) => failure.includes(BUN_ONLY_IN_CI));
-  if (!rejected) {
+  if (!rejectsNpmInCi(runAssertions(workflows))) {
     process.stderr.write("self-test: an npm ci step was not rejected\n");
     return 1;
   }

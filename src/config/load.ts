@@ -25,61 +25,70 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Loade
   const env = options.context?.env ?? process.env;
   const configPath = await resolveConfigPath(cwd, env, options.configPath);
   const displayPath = toDisplayPath(cwd, configPath);
+  const raw = parseJsonText(await readFile(configPath, "utf8"), displayPath);
+  const config = normalizeConfig(validateConfig(raw, displayPath), configPath);
+  return { config, configPath };
+}
 
-  const text = await readFile(configPath, "utf8");
-  let raw: unknown;
+function parseJsonText(text: string, displayPath: string): unknown {
   try {
-    raw = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+    return JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text);
   } catch {
     throw new ConfigError("config_invalid_json", `${displayPath} is not valid JSON`);
   }
+}
 
+function validateConfig(raw: unknown, displayPath: string): ExtensureConfig {
   const result = configSchema.safeParse(raw);
   if (!result.success) {
     const firstIssue = result.error.issues[0];
     throw new ConfigError("config_schema", `${displayPath}: ${describeIssue(firstIssue)}`);
   }
+  return result.data;
+}
 
-  const parsed = result.data;
-  const config: ExtensureConfig = {
-    ...parsed,
-    sources: parsed.sources ?? [...DEFAULT_SOURCES],
-  };
+// Fills the default sources and resolves folder against the config file's directory (§4).
+function normalizeConfig(parsed: ExtensureConfig, configPath: string): ExtensureConfig {
+  const config: ExtensureConfig = { ...parsed, sources: parsed.sources ?? [...DEFAULT_SOURCES] };
   if (config.folder !== undefined) {
     config.folder = path.resolve(path.dirname(configPath), config.folder);
   }
-  return { config, configPath };
+  return config;
 }
 
+// Precedence: --config, then a non-empty EXTENSURE_CONFIG, then a search upward from cwd.
 async function resolveConfigPath(
   cwd: string,
   env: Record<string, string | undefined>,
   explicitPath: string | undefined,
 ): Promise<string> {
-  const envPath = env.EXTENSURE_CONFIG;
-  const chosenPath = explicitPath ?? (envPath === "" ? undefined : envPath);
-  if (chosenPath !== undefined) {
-    const absolutePath = path.resolve(cwd, chosenPath);
-    if (!(await isFile(absolutePath))) {
-      throw new ConfigError(
-        "config_not_found",
-        `${toDisplayPath(cwd, absolutePath)} does not exist`,
-      );
-    }
-    return absolutePath;
-  }
+  const envPath = env.EXTENSURE_CONFIG === "" ? undefined : env.EXTENSURE_CONFIG;
+  const chosenPath = explicitPath ?? envPath;
+  return chosenPath === undefined ? searchUpward(cwd) : requireConfigFile(cwd, chosenPath);
+}
 
-  let directory = path.resolve(cwd);
+async function requireConfigFile(cwd: string, chosenPath: string): Promise<string> {
+  const absolutePath = path.resolve(cwd, chosenPath);
+  if (!(await isFile(absolutePath))) {
+    throw new ConfigError("config_not_found", `${toDisplayPath(cwd, absolutePath)} does not exist`);
+  }
+  return absolutePath;
+}
+
+function* selfAndAncestors(directory: string): Generator<string> {
+  let current = directory;
   for (;;) {
+    yield current;
+    const parent = path.dirname(current);
+    if (parent === current) return;
+    current = parent;
+  }
+}
+
+async function searchUpward(cwd: string): Promise<string> {
+  for (const directory of selfAndAncestors(path.resolve(cwd))) {
     const candidate = path.join(directory, CONFIG_FILE_NAME);
-    if (await isFile(candidate)) {
-      return candidate;
-    }
-    const parentDirectory = path.dirname(directory);
-    if (parentDirectory === directory) {
-      break;
-    }
-    directory = parentDirectory;
+    if (await isFile(candidate)) return candidate;
   }
   throw new ConfigError(
     "config_not_found",
@@ -106,20 +115,15 @@ function describeIssue(issue: z.core.$ZodIssue | undefined): string {
   return `${formatJsonPath(segments)}: ${reasonFor(issue)}`;
 }
 
+function appendPathSegment(rendered: string, segment: PropertyKey): string {
+  if (typeof segment === "number") return `${rendered}[${segment}]`;
+  const name = String(segment);
+  return rendered === "" ? name : `${rendered}.${name}`;
+}
+
+// ["editors", "vscode", "required", 0, "id"] → "editors.vscode.required[0].id".
 function formatJsonPath(segments: PropertyKey[]): string {
-  if (segments.length === 0) {
-    return "(root)";
-  }
-  let rendered = "";
-  for (const segment of segments) {
-    if (typeof segment === "number") {
-      rendered += `[${segment}]`;
-    } else {
-      const name = String(segment);
-      rendered += rendered === "" ? name : `.${name}`;
-    }
-  }
-  return rendered;
+  return segments.length === 0 ? "(root)" : segments.reduce(appendPathSegment, "");
 }
 
 function reasonFor(issue: z.core.$ZodIssue): string {

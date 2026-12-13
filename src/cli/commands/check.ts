@@ -1,5 +1,5 @@
 import { check } from "../../core/check.ts";
-import type { RuntimeContext } from "../../utils/platform.ts";
+import type { RuntimeContext } from "../../utils/runtime-context.ts";
 import type { CliIo } from "../main.ts";
 import { renderCheckHuman, renderJson, useColor } from "../output.ts";
 

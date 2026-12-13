@@ -1,5 +1,8 @@
-import { pathApiFor } from "../../utils/platform.ts";
-import type { RuntimeContext } from "../../utils/platform.ts";
+import path from "node:path";
+
+import { isDefined } from "../../utils/guards.ts";
+import type { SupportedPlatform } from "../../utils/platform.ts";
+import type { RuntimeContext } from "../../utils/runtime-context.ts";
 
 export type VscodeVariant = {
   kind: string;
@@ -47,33 +50,40 @@ export const VSCODE_VARIANTS: readonly VscodeVariant[] = [
   },
 ];
 
+type CliPathLocator = (variant: VscodeVariant, context: RuntimeContext) => string[];
+
+function windowsCliPaths(variant: VscodeVariant, context: RuntimeContext): string[] {
+  const localAppData = context.env.LOCALAPPDATA;
+  const windowsRoots = [
+    localAppData === undefined ? undefined : path.win32.join(localAppData, "Programs"),
+    context.env.ProgramFiles,
+  ];
+  return windowsRoots
+    .filter(isDefined)
+    .map((rootDirectory) =>
+      path.win32.join(rootDirectory, variant.windowsDirectory, "bin", `${variant.cliName}.cmd`),
+    );
+}
+
+function macCliPaths(variant: VscodeVariant): string[] {
+  const appDirectory = path.posix.join("/Applications", `${variant.macAppName}.app`);
+  return [path.posix.join(appDirectory, "Contents", "Resources", "app", "bin", variant.cliName)];
+}
+
+function linuxCliPaths(variant: VscodeVariant): string[] {
+  return [
+    path.posix.join("/usr/bin", variant.cliName),
+    path.posix.join("/snap/bin", variant.cliName),
+  ];
+}
+
+// Where each platform's installer puts a variant's CLI, besides the directories on PATH.
+const KNOWN_CLI_PATHS: Readonly<Record<SupportedPlatform, CliPathLocator>> = {
+  win32: windowsCliPaths,
+  darwin: macCliPaths,
+  linux: linuxCliPaths,
+};
+
 export function knownCliPaths(variant: VscodeVariant, context: RuntimeContext): string[] {
-  const pathApi = pathApiFor(context.platform);
-  if (context.platform === "win32") {
-    const windowsRoots = [
-      context.env.LOCALAPPDATA === undefined
-        ? undefined
-        : pathApi.join(context.env.LOCALAPPDATA, "Programs"),
-      context.env.ProgramFiles,
-    ];
-    return windowsRoots
-      .filter((rootDirectory): rootDirectory is string => rootDirectory !== undefined)
-      .map((rootDirectory) =>
-        pathApi.join(rootDirectory, variant.windowsDirectory, "bin", `${variant.cliName}.cmd`),
-      );
-  }
-  if (context.platform === "darwin") {
-    return [
-      pathApi.join(
-        "/Applications",
-        `${variant.macAppName}.app`,
-        "Contents",
-        "Resources",
-        "app",
-        "bin",
-        variant.cliName,
-      ),
-    ];
-  }
-  return [pathApi.join("/usr/bin", variant.cliName), pathApi.join("/snap/bin", variant.cliName)];
+  return KNOWN_CLI_PATHS[context.platform](variant, context);
 }

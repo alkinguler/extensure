@@ -1,13 +1,17 @@
 import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { pathApiFor, pathListSeparator } from "../../utils/platform.ts";
-import type { RuntimeContext } from "../../utils/platform.ts";
+import { hasStringFields, isRecord } from "../../utils/guards.ts";
+import { pathListSeparator } from "../../utils/platform.ts";
+import type { SupportedPlatform } from "../../utils/platform.ts";
+import type { RuntimeContext } from "../../utils/runtime-context.ts";
 import type { EditorInstallation } from "../types.ts";
+
+type CandidateLayout = "children" | "toolbox" | "snap" | "self";
 
 export type SearchRoot = {
   baseDirectory: string;
-  candidateLayout: "children" | "toolbox" | "snap" | "self";
+  candidateLayout: CandidateLayout;
 };
 
 export type DetectedJetBrains = { installation: EditorInstallation; bundledPluginIds: string[] };
@@ -22,6 +26,13 @@ type ProductInfo = {
 };
 
 const PRODUCT_INFO_FILE = "product-info.json";
+const PRODUCT_INFO_FIELDS = [
+  "name",
+  "version",
+  "buildNumber",
+  "productCode",
+  "dataDirectoryName",
+] as const;
 
 const KIND_BY_PRODUCT_CODE: Readonly<Record<string, string>> = {
   IU: "intellij",
@@ -48,62 +59,66 @@ function linuxDataHome(context: RuntimeContext): string {
   return nonEmpty(context.env.XDG_DATA_HOME) ?? path.posix.join(context.homeDir, ".local", "share");
 }
 
+function searchRoot(baseDirectory: string, candidateLayout: CandidateLayout): SearchRoot {
+  return { baseDirectory, candidateLayout };
+}
+
+function windowsRoots(context: RuntimeContext): SearchRoot[] {
+  const programFiles = nonEmpty(context.env.ProgramFiles);
+  const localAppData = nonEmpty(context.env.LOCALAPPDATA);
+  const programFilesRoots =
+    programFiles === undefined
+      ? []
+      : [searchRoot(path.win32.join(programFiles, "JetBrains"), "children")];
+  const localAppDataRoots =
+    localAppData === undefined
+      ? []
+      : [
+          searchRoot(path.win32.join(localAppData, "Programs"), "children"),
+          searchRoot(path.win32.join(localAppData, "JetBrains", "Toolbox", "apps"), "toolbox"),
+        ];
+  return [...programFilesRoots, ...localAppDataRoots];
+}
+
+function macRoots(context: RuntimeContext): SearchRoot[] {
+  const toolboxApps = path.posix.join(
+    context.homeDir,
+    "Library",
+    "Application Support",
+    "JetBrains",
+    "Toolbox",
+    "apps",
+  );
+  return [
+    searchRoot("/Applications", "children"),
+    searchRoot(path.posix.join(context.homeDir, "Applications"), "children"),
+    searchRoot(toolboxApps, "toolbox"),
+  ];
+}
+
+function linuxRoots(context: RuntimeContext): SearchRoot[] {
+  return [
+    searchRoot("/opt", "children"),
+    searchRoot("/snap", "snap"),
+    searchRoot(path.posix.join(linuxDataHome(context), "JetBrains", "Toolbox", "apps"), "toolbox"),
+  ];
+}
+
+const DEFAULT_ROOTS: Readonly<
+  Record<SupportedPlatform, (context: RuntimeContext) => SearchRoot[]>
+> = {
+  win32: windowsRoots,
+  darwin: macRoots,
+  linux: linuxRoots,
+};
+
 function perOsRoots(context: RuntimeContext): SearchRoot[] {
   if (context.jetbrainsSearchRoots !== undefined) {
-    return context.jetbrainsSearchRoots.map((baseDirectory) => ({
-      baseDirectory,
-      candidateLayout: "children",
-    }));
+    return context.jetbrainsSearchRoots.map((baseDirectory) =>
+      searchRoot(baseDirectory, "children"),
+    );
   }
-  if (context.platform === "win32") {
-    const programFiles = nonEmpty(context.env.ProgramFiles);
-    const localAppData = nonEmpty(context.env.LOCALAPPDATA);
-    const roots: SearchRoot[] = [];
-    if (programFiles !== undefined) {
-      roots.push({
-        baseDirectory: path.win32.join(programFiles, "JetBrains"),
-        candidateLayout: "children",
-      });
-    }
-    if (localAppData !== undefined) {
-      roots.push(
-        { baseDirectory: path.win32.join(localAppData, "Programs"), candidateLayout: "children" },
-        {
-          baseDirectory: path.win32.join(localAppData, "JetBrains", "Toolbox", "apps"),
-          candidateLayout: "toolbox",
-        },
-      );
-    }
-    return roots;
-  }
-  if (context.platform === "darwin") {
-    return [
-      { baseDirectory: "/Applications", candidateLayout: "children" },
-      {
-        baseDirectory: path.posix.join(context.homeDir, "Applications"),
-        candidateLayout: "children",
-      },
-      {
-        baseDirectory: path.posix.join(
-          context.homeDir,
-          "Library",
-          "Application Support",
-          "JetBrains",
-          "Toolbox",
-          "apps",
-        ),
-        candidateLayout: "toolbox",
-      },
-    ];
-  }
-  return [
-    { baseDirectory: "/opt", candidateLayout: "children" },
-    { baseDirectory: "/snap", candidateLayout: "snap" },
-    {
-      baseDirectory: path.posix.join(linuxDataHome(context), "JetBrains", "Toolbox", "apps"),
-      candidateLayout: "toolbox",
-    },
-  ];
+  return DEFAULT_ROOTS[context.platform](context);
 }
 
 export function jetbrainsSearchRoots(context: RuntimeContext): SearchRoot[] {
@@ -114,29 +129,38 @@ export function jetbrainsSearchRoots(context: RuntimeContext): SearchRoot[] {
   return [...perOsRoots(context), ...extraHomes];
 }
 
-export function jetbrainsPluginsDir(
+type PluginsDirLocator = (
   context: RuntimeContext,
-  productCode: string,
+  vendor: string,
   dataDirectoryName: string,
-): string {
-  const vendor = productCode === "AI" ? "Google" : "JetBrains";
-  const pathApi = pathApiFor(context.platform);
-  if (context.platform === "win32") {
+) => string;
+
+const PLUGINS_DIR_LOCATORS: Readonly<Record<SupportedPlatform, PluginsDirLocator>> = {
+  win32: (context, vendor, dataDirectoryName) => {
     const appData =
-      nonEmpty(context.env.APPDATA) ?? pathApi.join(context.homeDir, "AppData", "Roaming");
-    return pathApi.join(appData, vendor, dataDirectoryName, "plugins");
-  }
-  if (context.platform === "darwin") {
-    return pathApi.join(
+      nonEmpty(context.env.APPDATA) ?? path.win32.join(context.homeDir, "AppData", "Roaming");
+    return path.win32.join(appData, vendor, dataDirectoryName, "plugins");
+  },
+  darwin: (context, vendor, dataDirectoryName) =>
+    path.posix.join(
       context.homeDir,
       "Library",
       "Application Support",
       vendor,
       dataDirectoryName,
       "plugins",
-    );
-  }
-  return pathApi.join(linuxDataHome(context), vendor, dataDirectoryName);
+    ),
+  linux: (context, vendor, dataDirectoryName) =>
+    path.posix.join(linuxDataHome(context), vendor, dataDirectoryName),
+};
+
+export function jetbrainsPluginsDir(
+  context: RuntimeContext,
+  productCode: string,
+  dataDirectoryName: string,
+): string {
+  const vendor = productCode === "AI" ? "Google" : "JetBrains";
+  return PLUGINS_DIR_LOCATORS[context.platform](context, vendor, dataDirectoryName);
 }
 
 async function childDirectories(directory: string): Promise<string[]> {
@@ -151,28 +175,36 @@ async function childDirectories(directory: string): Promise<string[]> {
   }
 }
 
-async function candidateDirectories(root: SearchRoot): Promise<string[]> {
-  const children = await childDirectories(root.baseDirectory);
-  switch (root.candidateLayout) {
-    case "children":
-      return children;
-    case "snap":
-      return children.map((child) => path.join(child, "current"));
-    case "self":
-      return [root.baseDirectory, ...children];
-    case "toolbox": {
-      const candidates = [...children];
-      for (const child of children) {
-        const channels = (await childDirectories(child)).filter((channel) =>
-          path.basename(channel).startsWith("ch-"),
-        );
-        for (const channel of channels) {
-          candidates.push(...(await childDirectories(channel)));
-        }
-      }
-      return candidates;
+// Toolbox installs live two levels below each app directory: <app>/ch-<n>/<build>.
+async function toolboxInstallDirectories(appDirectories: string[]): Promise<string[]> {
+  const installDirectories: string[] = [];
+  for (const appDirectory of appDirectories) {
+    const channels = (await childDirectories(appDirectory)).filter((channel) =>
+      path.basename(channel).startsWith("ch-"),
+    );
+    for (const channel of channels) {
+      installDirectories.push(...(await childDirectories(channel)));
     }
   }
+  return installDirectories;
+}
+
+type LayoutExpander = (baseDirectory: string, children: string[]) => Promise<string[]>;
+
+// How each kind of search root turns into the directories that may hold one IDE.
+const CANDIDATE_LAYOUTS: Readonly<Record<CandidateLayout, LayoutExpander>> = {
+  children: async (_baseDirectory, children) => children,
+  snap: async (_baseDirectory, children) => children.map((child) => path.join(child, "current")),
+  self: async (baseDirectory, children) => [baseDirectory, ...children],
+  toolbox: async (_baseDirectory, children) => [
+    ...children,
+    ...(await toolboxInstallDirectories(children)),
+  ],
+};
+
+async function candidateDirectories(root: SearchRoot): Promise<string[]> {
+  const children = await childDirectories(root.baseDirectory);
+  return CANDIDATE_LAYOUTS[root.candidateLayout](root.baseDirectory, children);
 }
 
 async function readTextIfPresent(filePath: string): Promise<string | undefined> {
@@ -201,33 +233,30 @@ async function findProductInfo(
   return undefined;
 }
 
-function parseProductInfo(text: string): ProductInfo | undefined {
-  let parsed: unknown;
+function parseJson(text: string): unknown {
   try {
-    parsed = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     return undefined;
   }
-  if (typeof parsed !== "object" || parsed === null) return undefined;
-  const record = parsed as Record<string, unknown>;
-  const fieldNames = [
-    "name",
-    "version",
-    "buildNumber",
-    "productCode",
-    "dataDirectoryName",
-  ] as const;
-  if (!fieldNames.every((fieldName) => typeof record[fieldName] === "string")) return undefined;
-  const bundledPlugins = Array.isArray(record.bundledPlugins)
-    ? record.bundledPlugins.filter((pluginId): pluginId is string => typeof pluginId === "string")
+}
+
+function stringItems(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
     : [];
+}
+
+function parseProductInfo(text: string): ProductInfo | undefined {
+  const parsed = parseJson(text);
+  if (!isRecord(parsed) || !hasStringFields(parsed, PRODUCT_INFO_FIELDS)) return undefined;
   return {
-    name: record.name as string,
-    version: record.version as string,
-    buildNumber: record.buildNumber as string,
-    productCode: record.productCode as string,
-    dataDirectoryName: record.dataDirectoryName as string,
-    bundledPlugins,
+    name: parsed.name,
+    version: parsed.version,
+    buildNumber: parsed.buildNumber,
+    productCode: parsed.productCode,
+    dataDirectoryName: parsed.dataDirectoryName,
+    bundledPlugins: stringItems(parsed.bundledPlugins),
   };
 }
 
@@ -239,6 +268,40 @@ async function canonicalPath(filePath: string): Promise<string> {
   }
 }
 
+// The product info of a candidate, unless its product-info.json was already read via another root.
+async function readUnseenProductInfo(
+  candidate: string,
+  seenProductInfoPaths: Set<string>,
+): Promise<ProductInfo | undefined> {
+  const productInfoFile = await findProductInfo(candidate);
+  if (productInfoFile === undefined) return undefined;
+  const resolvedPath = await canonicalPath(productInfoFile.filePath);
+  if (seenProductInfoPaths.has(resolvedPath)) return undefined;
+  seenProductInfoPaths.add(resolvedPath);
+  return parseProductInfo(productInfoFile.text);
+}
+
+function toDetected(
+  productInfo: ProductInfo,
+  context: RuntimeContext,
+): DetectedJetBrains | undefined {
+  const kind = KIND_BY_PRODUCT_CODE[productInfo.productCode];
+  if (kind === undefined) return undefined;
+  const { name, version, productCode, buildNumber, dataDirectoryName } = productInfo;
+  return {
+    installation: {
+      family: "jetbrains",
+      kind,
+      name,
+      version,
+      pluginsDir: jetbrainsPluginsDir(context, productCode, dataDirectoryName),
+      productCode,
+      buildNumber,
+    },
+    bundledPluginIds: productInfo.bundledPlugins,
+  };
+}
+
 export async function detectInRoots(
   roots: SearchRoot[],
   context: RuntimeContext,
@@ -247,31 +310,9 @@ export async function detectInRoots(
   const seenProductInfoPaths = new Set<string>();
   for (const root of roots) {
     for (const candidate of await candidateDirectories(root)) {
-      const productInfoFile = await findProductInfo(candidate);
-      if (productInfoFile === undefined) continue;
-      const resolvedPath = await canonicalPath(productInfoFile.filePath);
-      if (seenProductInfoPaths.has(resolvedPath)) continue;
-      seenProductInfoPaths.add(resolvedPath);
-      const productInfo = parseProductInfo(productInfoFile.text);
-      if (productInfo === undefined) continue;
-      const kind = KIND_BY_PRODUCT_CODE[productInfo.productCode];
-      if (kind === undefined) continue;
-      detected.push({
-        installation: {
-          family: "jetbrains",
-          kind,
-          name: productInfo.name,
-          version: productInfo.version,
-          pluginsDir: jetbrainsPluginsDir(
-            context,
-            productInfo.productCode,
-            productInfo.dataDirectoryName,
-          ),
-          productCode: productInfo.productCode,
-          buildNumber: productInfo.buildNumber,
-        },
-        bundledPluginIds: productInfo.bundledPlugins,
-      });
+      const productInfo = await readUnseenProductInfo(candidate, seenProductInfoPaths);
+      const detection = productInfo === undefined ? undefined : toDetected(productInfo, context);
+      if (detection !== undefined) detected.push(detection);
     }
   }
   return detected;

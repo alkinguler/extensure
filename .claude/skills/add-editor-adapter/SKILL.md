@@ -1,6 +1,6 @@
 ---
 name: add-editor-adapter
-description: Add support for a new editor family (for example Zed, Neovim, Visual Studio) to extensure by implementing the EditorAdapter interface and registering it. Use when asked to "support another editor", "add an editor family", or "add a new adapter".
+description: Add support for a new editor family (for example Zed, Neovim, Visual Studio) to extensure by implementing the EditorAdapter type and registering it. Use when asked to "support another editor", "add an editor family", or "add a new adapter".
 ---
 
 # Add an editor adapter
