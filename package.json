@@ -12,6 +12,10 @@
     "offline"
   ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alkinguler/extensure.git"
+  },
   "type": "module",
   "bin": {
     "extensure": "./dist/cli/index.js"
